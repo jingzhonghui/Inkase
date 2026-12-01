@@ -7,6 +7,7 @@ import AppHeader from '../AppHeader.vue'
 import { useFileStore } from '../../../stores/file'
 import { useWorkspaceStore } from '../../../stores/workspace'
 import { useSyncStore } from '../../../stores/sync'
+import { useUpdateStore } from '../../../stores/update'
 import { dialogState, resolveDialogRequest } from '../../../utils/dialog'
 
 function mountHeader() {
@@ -57,6 +58,135 @@ describe('AppHeader 插入对话框事件', () => {
     await wrapper.vm.$nextTick()
     expect(document.body.textContent).toContain('插入图片')
     expect(document.body.querySelectorAll('.insert-dialog').length).toBeGreaterThan(0)
+  })
+})
+
+describe('AppHeader 更新指示器', () => {
+  const originalElectronAPI = window.electronAPI
+
+  afterEach(() => {
+    window.electronAPI = originalElectronAPI
+    document.body.innerHTML = ''
+  })
+
+  /** 造一个最小可用的更新 API：事件都存起来，由测试手动触发 */
+  function stubUpdateApi(): Record<string, (payload?: unknown) => void> {
+    const handlers: Record<string, (payload?: unknown) => void> = {}
+    const listen = (name: string) => (cb: (payload?: unknown) => void) => {
+      handlers[name] = cb
+      return () => delete handlers[name]
+    }
+    window.electronAPI = {
+      checkForUpdates: vi.fn(async () => ({ success: true })),
+      downloadUpdate: vi.fn(async () => ({ success: true })),
+      cancelUpdateDownload: vi.fn(async () => ({ success: true })),
+      installUpdate: vi.fn(async () => ({ success: true })),
+      openReleasesPage: vi.fn(async () => ({ success: true })),
+      onUpdateAvailable: listen('available'),
+      onUpdateNotAvailable: listen('not-available'),
+      onUpdateDownloadProgress: listen('progress'),
+      onUpdateDownloaded: listen('downloaded'),
+      onUpdateError: listen('error'),
+      windowIsMaximized: vi.fn(async () => false),
+      getVersion: vi.fn(async () => 'test'),
+      onWindowMaximized: vi.fn(() => () => {}),
+      onWindowUnmaximized: vi.fn(() => () => {})
+    } as unknown as typeof window.electronAPI
+    return handlers
+  }
+
+  it('前台下载时不显示顶栏指示器，后台下载时出现', async () => {
+    const handlers = stubUpdateApi()
+    const wrapper = mountHeader()
+    const updateStore = useUpdateStore()
+    updateStore.init()
+
+    handlers.available({ version: '2.0.0', size: 1000 })
+    await wrapper.vm.$nextTick()
+    await updateStore.download()
+    await wrapper.vm.$nextTick()
+
+    // 弹窗开着，进度就在眼前
+    expect(wrapper.find('.update-indicator').exists()).toBe(false)
+
+    updateStore.sendToBackground()
+    await wrapper.vm.$nextTick()
+
+    const indicator = wrapper.find('.update-indicator')
+    expect(indicator.exists()).toBe(true)
+    expect(indicator.attributes('data-mode')).toBe('downloading')
+  })
+
+  it('下载完成后即使弹窗被关掉也保留安装入口', async () => {
+    const handlers = stubUpdateApi()
+    const wrapper = mountHeader()
+    const updateStore = useUpdateStore()
+    updateStore.init()
+
+    handlers.available({ version: '2.0.0', size: 1000 })
+    await updateStore.download()
+    updateStore.sendToBackground()
+    handlers.downloaded()
+    await wrapper.vm.$nextTick()
+
+    expect(updateStore.dialogOpen).toBe(false)
+    const indicator = wrapper.find('.update-indicator')
+    expect(indicator.exists()).toBe(true)
+    expect(indicator.attributes('data-mode')).toBe('ready')
+
+    // 点它是回到弹窗的唯一入口
+    await indicator.trigger('click')
+    expect(updateStore.dialogOpen).toBe(true)
+  })
+
+  it('「检查更新」菜单项在下载中显示百分比', async () => {
+    const handlers = stubUpdateApi()
+    const wrapper = mountHeader()
+    const updateStore = useUpdateStore()
+    updateStore.init()
+
+    handlers.available({ version: '2.0.0', size: 1000 })
+    await updateStore.download()
+    handlers.progress({ percent: 37, transferred: 370, total: 1000, bytesPerSecond: 100 })
+    await wrapper.vm.$nextTick()
+
+    const helpMenu = Array.from(wrapper.element.querySelectorAll<HTMLElement>('.menu-item')).find(
+      (el) => el.textContent?.trim() === '帮助'
+    )
+    helpMenu!.click()
+    await wrapper.vm.$nextTick()
+
+    const label = Array.from(document.querySelectorAll<HTMLElement>('.menu-entry'))
+      .map((el) => el.textContent?.trim() ?? '')
+      .find((text) => text.includes('下载'))
+    expect(label).toContain('37%')
+  })
+
+  it('下载中再点「检查更新」只是把弹窗叫回来，不重跑检查', async () => {
+    const handlers = stubUpdateApi()
+    const wrapper = mountHeader()
+    const updateStore = useUpdateStore()
+    updateStore.init()
+
+    handlers.available({ version: '2.0.0', size: 1000 })
+    await updateStore.download()
+    updateStore.sendToBackground()
+    await wrapper.vm.$nextTick()
+
+    const helpMenu = Array.from(wrapper.element.querySelectorAll<HTMLElement>('.menu-item')).find(
+      (el) => el.textContent?.trim() === '帮助'
+    )
+    helpMenu!.click()
+    await wrapper.vm.$nextTick()
+
+    const entry = Array.from(document.querySelectorAll<HTMLElement>('.menu-entry')).find((el) =>
+      el.textContent?.includes('下载')
+    )
+    entry!.click()
+    await wrapper.vm.$nextTick()
+
+    expect(updateStore.dialogOpen).toBe(true)
+    expect(window.electronAPI.checkForUpdates).not.toHaveBeenCalled()
   })
 })
 

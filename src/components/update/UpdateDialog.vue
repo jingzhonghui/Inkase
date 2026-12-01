@@ -52,6 +52,11 @@ async function handleCancel(): Promise<void> {
   await updateStore.cancelDownload()
 }
 
+/** 收起弹窗、让下载在后台继续；完成时不再自动弹窗，改由顶栏指示器提示 */
+function handleBackground(): void {
+  updateStore.sendToBackground()
+}
+
 async function handleInstall(): Promise<void> {
   await updateStore.install()
 }
@@ -66,6 +71,7 @@ async function handleOpenReleases(): Promise<void> {
     <div
       v-if="updateStore.dialogOpen"
       class="update-overlay"
+      @mousedown.self="updateStore.status === 'downloading' ? handleBackground() : undefined"
     >
       <section
         class="update-dialog"
@@ -133,6 +139,9 @@ async function handleOpenReleases(): Promise<void> {
             <span>{{ percentText }}</span>
             <span>{{ transferText }}</span>
           </p>
+          <p class="update-message update-message--hint">
+            可以转入后台继续下载，不耽误你继续写作；下载完成后顶栏会出现安装入口。
+          </p>
           <div class="update-actions">
             <button
               type="button"
@@ -140,6 +149,13 @@ async function handleOpenReleases(): Promise<void> {
               @click="handleCancel"
             >
               取消
+            </button>
+            <button
+              type="button"
+              class="update-btn update-btn-confirm"
+              @click="handleBackground"
+            >
+              后台下载
             </button>
           </div>
         </template>
@@ -153,7 +169,7 @@ async function handleOpenReleases(): Promise<void> {
             Inkase v{{ updateStore.info?.version }}
           </p>
           <p class="update-message">
-            安装会关闭应用并在完成后自动重启。未保存的内容会写入恢复快照，重启后可恢复。
+            安装会关闭应用并弹出安装向导，按提示完成后可重新打开 Inkase。未保存的内容会写入恢复快照，重开后可以恢复。
           </p>
           <div class="update-actions">
             <button
@@ -255,6 +271,11 @@ async function handleOpenReleases(): Promise<void> {
   color: var(--color-text-secondary);
   font-size: var(--ui-font-size);
   line-height: 1.6;
+}
+
+.update-message--hint {
+  margin-top: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 
 .update-notes {

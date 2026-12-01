@@ -79,7 +79,7 @@ win:
 nsis:
   artifactName: '${productName}-${arch}-${version}-Setup.${ext}'
   oneClick: false
-  # 更新由应用内下载 + 静默安装完成，用户从不需要差分补丁；
+  # 更新由应用内下载 + 安装向导完成，用户从不需要差分补丁；
   # 关掉它才能让安装包走固实压缩（约省 20 MB）。
   differentialPackage: false
   perMachine: false

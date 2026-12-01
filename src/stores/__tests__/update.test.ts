@@ -261,4 +261,173 @@ describe('update store', () => {
 
     expect(Object.keys(api.handlers)).toHaveLength(0)
   })
+
+  describe('后台下载', () => {
+    it('sendToBackground 收起弹窗但保留下载状态', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+
+      const pending = store.download()
+      store.sendToBackground()
+
+      expect(store.dialogOpen).toBe(false)
+      expect(store.background).toBe(true)
+      expect(store.status).toBe('downloading')
+
+      await pending
+      // 收起弹窗不打断下载：主进程那边与弹窗毫无关系
+      expect(api.cancelUpdateDownload).not.toHaveBeenCalled()
+    })
+
+    it('后台下载完成时不抢焦点，状态仍是 downloaded', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+      const pending = store.download()
+      store.sendToBackground()
+      expect(store.dialogOpen).toBe(false)
+
+      api.handlers.downloaded()
+
+      expect(store.status).toBe('downloaded')
+      expect(store.dialogOpen).toBe(false)
+      await pending
+    })
+
+    it('后台下载出错时仍然弹窗，不静默失败', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+      const pending = store.download()
+      store.sendToBackground()
+
+      api.handlers.error({ message: 'network down' })
+
+      expect(store.status).toBe('error')
+      expect(store.dialogOpen).toBe(true)
+      expect(store.background).toBe(false)
+      await pending
+    })
+
+    it('dismiss 不打断下载，也不清掉下载状态', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+
+      const pending = store.download()
+      store.dismiss()
+
+      expect(store.dialogOpen).toBe(false)
+      expect(store.status).toBe('downloading')
+      expect(store.progress).not.toBeNull()
+      await pending
+    })
+
+    it('下载完成后点「稍后」保留 downloaded，顶栏还能把弹窗叫回来', () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0' })
+      api.handlers.downloaded()
+
+      store.dismiss()
+
+      expect(store.status).toBe('downloaded')
+      store.openDialog()
+      expect(store.dialogOpen).toBe(true)
+    })
+
+    it('cancelDownload 清掉后台标记，下次下载回到前台', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0' })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+      api.cancelUpdateDownload.mockResolvedValue({ success: true })
+      const pending = store.download()
+      store.sendToBackground()
+
+      await store.cancelDownload()
+      await pending
+
+      expect(store.background).toBe(false)
+      expect(store.status).toBe('available')
+
+      const again = store.download()
+      expect(store.background).toBe(false)
+      expect(store.dialogOpen).toBe(true)
+      await again
+    })
+
+    it('openDialog 在 idle 时不打开空弹窗', () => {
+      const store = useUpdateStore()
+      store.init()
+
+      store.openDialog()
+
+      expect(store.dialogOpen).toBe(false)
+    })
+
+    it('重复点「下载更新」不会让进度从头再来', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+
+      const pending = store.download()
+      api.handlers['download-progress']({ percent: 60, transferred: 600, total: 1000, bytesPerSecond: 10 })
+      expect(store.progress?.percent).toBe(60)
+
+      // 双击 / 重试第二次调用：不能重置进度，也不能再发一次 IPC
+      void store.download()
+
+      expect(api.downloadUpdate).toHaveBeenCalledTimes(1)
+      expect(store.progress?.percent).toBe(60)
+      expect(store.status).toBe('downloading')
+
+      await pending
+    })
+
+    it('忽略没有总长度的空进度（total=0）', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+
+      const pending = store.download()
+      api.handlers['download-progress']({ percent: 30, transferred: 300, total: 1000, bytesPerSecond: 10 })
+
+      // electron-updater 真正开始前会先发一条 total=0 / percent=100，不能让它把进度跳到满分
+      api.handlers['download-progress']({ percent: 100, transferred: 0, total: 0, bytesPerSecond: 0 })
+
+      expect(store.progress?.percent).toBe(30)
+      expect(store.progress?.total).toBe(1000)
+
+      await pending
+    })
+
+    it('后台下载中收到一次「检查更新」的结果也不会打断进度', async () => {
+      const store = useUpdateStore()
+      store.init()
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+      api.downloadUpdate.mockResolvedValue({ success: true })
+
+      const pending = store.download()
+      store.sendToBackground()
+      api.handlers['download-progress']({ percent: 45, transferred: 450, total: 1000, bytesPerSecond: 10 })
+
+      // 若此时又来一次 update-available，不能把状态打回「发现新版本」
+      api.handlers.available({ version: '2.0.0', size: 1000 })
+
+      expect(store.status).toBe('downloading')
+      expect(store.progress?.percent).toBe(45)
+      expect(store.dialogOpen).toBe(false)
+      expect(store.background).toBe(true)
+
+      await pending
+    })
+  })
 })

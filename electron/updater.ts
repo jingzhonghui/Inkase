@@ -127,9 +127,16 @@ export function initUpdater(windowGetter: () => BrowserWindow | null): void {
   initialized = true
 
   autoUpdater.autoDownload = false
-  // 下载完成后用户点“重启并安装”才执行；若用户点“稍后”，退出应用时也完成安装，
-  // 避免出现“下载完了但再也没有入口安装”的死角。
-  autoUpdater.autoInstallOnAppQuit = true
+  // 安装只在用户明确点「重启并安装」时发生。
+  //
+  // 早先这里是 true（想避免「下完了却没有入口安装」的死角），代价是点「稍后」之后再关
+  // 软件，安装器照样被拉起来——用户眼里的「稍后」变成了「退出时装」，是最坏的一种承诺。
+  // 那个死角现在由顶栏指示器、帮助菜单的「安装已下载的更新」和更新弹窗共同兜住：
+  // 退出不装，下次启动仍会提示有可用更新，用户随时可以显式安装。
+  autoUpdater.autoInstallOnAppQuit = false
+  // 安装器现在是交互式的（见 installUpdate），完成后是否自动打开应用由安装向导
+  // 首页的「运行 Inkase」勾选框决定（默认勾上）。这里保留 true 只是为了静默路径
+  // 万一再被用上时仍有正确行为——NSIS 在非静默模式下会忽略 --force-run。
   autoUpdater.autoRunAppAfterInstall = true
 
   autoUpdater.on('update-available', (info) => {
@@ -139,6 +146,12 @@ export function initUpdater(windowGetter: () => BrowserWindow | null): void {
     send(IPC_CHANNELS.UPDATE.NOT_AVAILABLE, toInfoPayload(info))
   })
   autoUpdater.on('download-progress', (progress: DownloadProgressInfo) => {
+    // 丢掉「没有总长度」的进度：electron-updater 在下载真正开始前（以及某些不带
+    // Content-Length 的响应上）会先发一条 { total: 0, transferred: 0, percent: 100 }。
+    // 它不是进度——ProgressCallbackTransform 在流结束时无条件写 percent=100——原样转给
+    // 界面会让进度条先跳到 100%，真实下载开始时又退回 0% 一路重爬，看着就像「下载被
+    // 打断、重新下了一遍」。没有 total 的百分比没有意义，直接不转发。
+    if (!(progress.total > 0)) return
     const now = Date.now()
     if (now - lastProgressAt < 100 && progress.percent < 100) return
     lastProgressAt = now
@@ -199,7 +212,9 @@ export async function downloadUpdate(): Promise<{ success: boolean; error?: stri
     return { success: false, error: '当前环境不支持自动更新' }
   }
   if (downloadToken) {
-    return { success: false, error: '更新正在下载中' }
+    // 已经在下载：把这次请求当作「复用进行中的下载」，不要报错。
+    // 报错会把界面从「正在下载」翻成「更新失败」，而下载其实还在正常跑。
+    return { success: true }
   }
   const token = new CancellationToken()
   downloadToken = token
@@ -231,7 +246,13 @@ export function cancelUpdateDownload(): { success: boolean } {
 }
 
 /**
- * 退出应用并静默安装已下载的更新，安装完成后自动重启。
+ * 退出应用并启动安装向导（与用户手动双击安装包一致的交互），完成后由安装器决定是否重启。
+ *
+ * 第一个参数 `isSilent` **必须是 false**：传 true 时 electron-updater 会用
+ * `--updated /S --force-run` 拉起安装器（NsisUpdater.doInstall），也就是 NSIS
+ * 静默模式——全程没有任何界面，应用一关看起来就像崩了。传 false 时参数只剩
+ * `--updated`，assisted installer（`nsis.oneClick: false`）会正常弹窗：跳过许可
+ * 协议页与安装目录页（`skipPageIfUpdated`），显示安装进度页和完成页。
  *
  * NSIS 的 assisted installer 会从注册表 `InstallLocation` 恢复上一次的安装目录
  * （app-builder-lib templates/nsis/multiUser.nsh），所以用户自定义的安装路径不会丢。
@@ -241,7 +262,7 @@ export function installUpdate(): { success: boolean; error?: string } {
     return { success: false, error: '当前环境不支持自动更新' }
   }
   try {
-    autoUpdater.quitAndInstall(true, true)
+    autoUpdater.quitAndInstall(false, true)
     return { success: true }
   } catch (error) {
     return {

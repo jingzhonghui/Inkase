@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watchEffect } from 'vue'
 import {
+  IconArrowDownBar,
   IconChevronRight,
   IconCopy,
+  IconDownload,
   IconFile,
   IconFolder,
   IconMinus,
@@ -405,12 +407,22 @@ const viewMenu = computed<MenuItem[]>(() => [
   { kind: 'item', label: '设置', action: 'settings', shortcutId: 'app.settings' }
 ])
 
-const helpMenu: MenuItem[] = [
-  { kind: 'item', label: '检查更新', action: 'check-updates' },
-  { kind: 'item', label: '使用文档', action: 'docs' },
-  { kind: 'divider' },
-  { kind: 'item', label: '关于 Inkase', action: 'about' }
-]
+const helpMenu = computed<MenuItem[]>(() => {
+  const status = updateStore.status
+  const percent = Math.min(100, Math.max(0, updateStore.progress?.percent ?? 0))
+  const checkLabel =
+    status === 'downloading'
+      ? `正在下载更新 ${percent.toFixed(0)}%`
+      : status === 'downloaded'
+        ? '安装已下载的更新'
+        : '检查更新'
+  return [
+    { kind: 'item', label: checkLabel, action: 'check-updates' },
+    { kind: 'item', label: '使用文档', action: 'docs' },
+    { kind: 'divider' },
+    { kind: 'item', label: '关于 Inkase', action: 'about' }
+  ]
+})
 
 const MENU_DEFS = [
   { name: 'file', label: '文件' },
@@ -423,7 +435,7 @@ const menus = computed<Record<string, MenuItem[]>>(() => ({
   file: fileMenu.value,
   edit: editMenu.value,
   view: viewMenu.value,
-  help: helpMenu
+  help: helpMenu.value
 }))
 
 const currentMenuItems = computed<MenuItem[]>(() => {
@@ -683,6 +695,12 @@ async function runMenuItem(item: MenuItem): Promise<void> {
       break
     case 'check-updates':
       {
+        // 已经在下 / 已经下好时，「检查更新」就是把弹窗叫回来，不要重跑一遍检查
+        const status = updateStore.status
+        if (status === 'downloading' || status === 'downloaded') {
+          updateStore.openDialog()
+          break
+        }
         const result = await updateStore.check()
         if (result === 'not-available') {
           await window.electronAPI.showMessageBox({
@@ -869,6 +887,46 @@ const syncTooltip = computed(() => {
   const action = syncStore.panelOpen ? '点击收起同步面板' : '点击打开同步面板'
   return `${labels[syncStore.status] ?? '同步'}（${action}）`
 })
+
+/**
+ * 顶栏的更新指示器。
+ *
+ * 只在「用户已经把弹窗收起」时才出现——弹窗开着的时候进度就在眼前，
+ * 顶栏再放一个同一个数字只是噪音。下载完成后即使弹窗被关掉也保留，
+ * 它同时是「安装包已经下好」的唯一入口。
+ */
+const updateIndicator = computed<{
+  visible: boolean
+  mode: 'downloading' | 'ready'
+  percent: number
+  tooltip: string
+}>(() => {
+  const status = updateStore.status
+  const downloading = status === 'downloading'
+  const ready = status === 'downloaded'
+  const visible = (downloading && (updateStore.background || !updateStore.dialogOpen)) || ready
+  const percent = Math.min(100, Math.max(0, updateStore.progress?.percent ?? 0))
+  if (!visible) return { visible: false, mode: 'downloading', percent, tooltip: '' }
+  if (downloading) {
+    return {
+      visible: true,
+      mode: 'downloading',
+      percent,
+      tooltip: `正在后台下载更新 v${updateStore.info?.version ?? ''}（${percent.toFixed(0)}%），点击查看`
+    }
+  }
+  return {
+    visible: true,
+    mode: 'ready',
+    percent: 100,
+    tooltip: `更新 v${updateStore.info?.version ?? ''} 已准备好，点击安装`
+  }
+})
+
+/** 点顶栏指示器：下载中回到进度弹窗，下载完成后直接弹安装确认 */
+function handleUpdateIndicatorClick(): void {
+  updateStore.openDialog()
+}
 
 function handleMinimize(): void {
   window.electronAPI?.windowMinimize()
@@ -1139,6 +1197,52 @@ onUnmounted(() => {
           <IconRefresh
             class="icon"
             :class="{ spinning: syncStore.syncing }"
+          />
+        </button>
+      </Tooltip>
+
+      <Tooltip
+        v-if="updateIndicator.visible"
+        :content="updateIndicator.tooltip"
+      >
+        <button
+          class="icon-btn update-indicator"
+          :data-mode="updateIndicator.mode"
+          :aria-label="updateIndicator.tooltip"
+          @click="handleUpdateIndicatorClick"
+        >
+          <svg
+            class="update-indicator__ring"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <circle
+              class="update-indicator__track"
+              cx="12"
+              cy="12"
+              r="9"
+            />
+            <circle
+              v-if="updateIndicator.mode === 'downloading'"
+              class="update-indicator__bar"
+              cx="12"
+              cy="12"
+              r="9"
+              :style="{ strokeDashoffset: 56.55 * (1 - updateIndicator.percent / 100) }"
+            />
+          </svg>
+          <IconDownload
+            v-if="updateIndicator.mode === 'downloading'"
+            class="icon update-indicator__icon"
+          />
+          <IconArrowDownBar
+            v-else
+            class="icon update-indicator__icon"
+          />
+          <span
+            v-if="updateIndicator.mode === 'ready'"
+            class="update-indicator__dot"
+            aria-hidden="true"
           />
         </button>
       </Tooltip>
@@ -1591,6 +1695,64 @@ onUnmounted(() => {
 .icon {
   width: 16px;
   height: 16px;
+}
+
+/* 顶栏更新指示器：外圈是进度环，内部是下载箭头 */
+.update-indicator {
+  position: relative;
+  color: var(--color-primary);
+}
+
+.update-indicator[data-mode='ready'] {
+  color: var(--color-success);
+}
+
+.update-indicator__ring {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.update-indicator__track,
+.update-indicator__bar {
+  fill: none;
+  stroke-width: 2;
+}
+
+.update-indicator__track {
+  stroke: var(--color-border);
+}
+
+.update-indicator__bar {
+  stroke: var(--color-primary);
+  stroke-linecap: round;
+  /* r=9 → 周长 2πr ≈ 56.55，与模板里的 dashoffset 计算保持同一常量 */
+  stroke-dasharray: 56.55;
+  transition: stroke-dashoffset 0.2s ease;
+}
+
+.update-indicator__icon {
+  width: 12px;
+  height: 12px;
+}
+
+.update-indicator__dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  background: var(--color-success);
+  border: 1px solid var(--color-bg-primary);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-indicator__bar {
+    transition: none;
+  }
 }
 
 .icon.spinning {

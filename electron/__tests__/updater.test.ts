@@ -55,6 +55,7 @@ import {
   installUpdate,
   shouldEnableUpdater
 } from '../updater'
+import { autoUpdater } from 'electron-updater'
 
 function createWindow() {
   const send = vi.fn()
@@ -133,6 +134,29 @@ describe('packaged updater', () => {
     expect(send.mock.calls.map((call) => call[0])).toContain('update:downloaded')
   })
 
+  it('does not forward progress events that carry no total length', () => {
+    const { send, window } = createWindow()
+    initUpdater(() => window as never)
+
+    // electron-updater 在真正开始下载前会发一条 total=0 / percent=100 的空进度，
+    // 它会让界面先跳到 100% 再退回 0%，必须挡掉。
+    emit('download-progress', {
+      percent: 100,
+      transferred: 0,
+      total: 0,
+      bytesPerSecond: 0,
+      delta: 0
+    })
+
+    expect(send.mock.calls.map((call) => call[0])).not.toContain('update:download-progress')
+  })
+
+  it('never installs on app quit: 点「稍后」后就该真的不装', () => {
+    initUpdater(() => createWindow().window as never)
+
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+  })
+
   it('downloads with a cancellation token', async () => {
     initUpdater(() => createWindow().window as never)
     const download = vi.fn(async (_token?: unknown) => undefined)
@@ -169,6 +193,26 @@ describe('packaged updater', () => {
     await pending
   })
 
+  it('treats a repeated download request as the same download instead of failing', async () => {
+    initUpdater(() => createWindow().window as never)
+    const deferred: { release?: () => void } = {}
+    const download = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          deferred.release = resolve
+        })
+    )
+    updaterState.downloadUpdate = download
+
+    const first = downloadUpdate()
+    await expect(downloadUpdate()).resolves.toEqual({ success: true })
+    // 关键：没有第二次真正下载，进度也就不会从头再来
+    expect(download).toHaveBeenCalledTimes(1)
+
+    deferred.release?.()
+    await first
+  })
+
   it('does not forward the cancellation error as a failure', async () => {
     const { send, window } = createWindow()
     initUpdater(() => window as never)
@@ -183,12 +227,14 @@ describe('packaged updater', () => {
     expect(send.mock.calls.map((call) => call[0])).not.toContain('update:error')
   })
 
-  it('installs silently and relaunches the app', () => {
+  it('shows the installer UI instead of a silent install', () => {
     initUpdater(() => createWindow().window as never)
     const quitAndInstall = vi.fn()
     updaterState.quitAndInstall = quitAndInstall
 
     expect(installUpdate()).toEqual({ success: true })
-    expect(quitAndInstall).toHaveBeenCalledWith(true, true)
+    // 第一个参数是 isSilent，必须为 false：true 会让 NSIS 走 `/S` 静默模式，
+    // 用户点完「重启并安装」只会看到应用关掉、没有任何安装界面。
+    expect(quitAndInstall).toHaveBeenCalledWith(false, true)
   })
 })
