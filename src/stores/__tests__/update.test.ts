@@ -6,12 +6,26 @@ type Listener = (payload?: unknown) => void
 
 interface MockApi {
   checkForUpdates: ReturnType<typeof vi.fn>
+  downloadUpdate: ReturnType<typeof vi.fn>
+  cancelUpdateDownload: ReturnType<typeof vi.fn>
+  installUpdate: ReturnType<typeof vi.fn>
   openReleasesPage: ReturnType<typeof vi.fn>
   onUpdateAvailable: (cb: Listener) => () => void
   onUpdateNotAvailable: (cb: Listener) => () => void
+  onUpdateDownloadProgress: (cb: Listener) => () => void
+  onUpdateDownloaded: (cb: Listener) => () => void
   onUpdateError: (cb: Listener) => () => void
   handlers: Record<string, Listener>
+  writeRecoverySnapshot: ReturnType<typeof vi.fn>
 }
+
+const fileStoreMock = vi.hoisted(() => ({
+  writeRecoverySnapshot: vi.fn(async () => undefined)
+}))
+
+vi.mock('../file', () => ({
+  useFileStore: () => fileStoreMock
+}))
 
 function createMockApi(): MockApi {
   const handlers: Record<string, Listener> = {}
@@ -23,11 +37,17 @@ function createMockApi(): MockApi {
   }
   return {
     checkForUpdates: vi.fn(),
+    downloadUpdate: vi.fn(),
+    cancelUpdateDownload: vi.fn(),
+    installUpdate: vi.fn(),
     openReleasesPage: vi.fn(),
     onUpdateAvailable: makeListener('available'),
     onUpdateNotAvailable: makeListener('not-available'),
+    onUpdateDownloadProgress: makeListener('download-progress'),
+    onUpdateDownloaded: makeListener('downloaded'),
     onUpdateError: makeListener('error'),
-    handlers
+    handlers,
+    writeRecoverySnapshot: fileStoreMock.writeRecoverySnapshot
   }
 }
 
@@ -37,6 +57,7 @@ describe('update store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     api = createMockApi()
+    vi.clearAllMocks()
     vi.stubGlobal('window', { electronAPI: api })
   })
 
@@ -48,12 +69,13 @@ describe('update store', () => {
     const store = useUpdateStore()
     store.init()
 
-    api.handlers.available({ version: '2.0.0', releaseNotes: '# 更新日志' })
+    api.handlers.available({ version: '2.0.0', releaseNotes: '# 更新日志', size: 1024 })
 
     expect(store.status).toBe('available')
     expect(store.dialogOpen).toBe(true)
     expect(store.info?.version).toBe('2.0.0')
     expect(store.info?.releaseNotes).toBe('# 更新日志')
+    expect(store.info?.size).toBe(1024)
   })
 
   it('sets error status and message on error event', () => {
@@ -99,6 +121,111 @@ describe('update store', () => {
 
     expect(store.dialogOpen).toBe(false)
     expect(store.status).toBe('idle')
+  })
+
+  it('starts downloading and reports progress', async () => {
+    const store = useUpdateStore()
+    store.init()
+    api.handlers.available({ version: '2.0.0', size: 1000 })
+    api.downloadUpdate.mockResolvedValue({ success: true })
+
+    const pending = store.download()
+    expect(store.status).toBe('downloading')
+    expect(store.progress).toEqual({ percent: 0, transferred: 0, total: 1000, bytesPerSecond: 0 })
+
+    api.handlers['download-progress']({ percent: 42, transferred: 420, total: 1000, bytesPerSecond: 100 })
+    expect(store.progress?.percent).toBe(42)
+
+    await pending
+    expect(api.downloadUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches to downloaded after the download completes and reopens the dialog', async () => {
+    const store = useUpdateStore()
+    store.init()
+    api.handlers.available({ version: '2.0.0', size: 1000 })
+
+    store.dismiss()
+    expect(store.dialogOpen).toBe(false)
+
+    api.handlers.downloaded()
+
+    expect(store.status).toBe('downloaded')
+    expect(store.dialogOpen).toBe(true)
+    expect(store.progress).toBeNull()
+  })
+
+  it('reports a download failure', async () => {
+    const store = useUpdateStore()
+    store.init()
+    api.handlers.available({ version: '2.0.0' })
+    api.downloadUpdate.mockResolvedValue({ success: false, error: '没有可用更新' })
+
+    await store.download()
+
+    expect(store.status).toBe('error')
+    expect(store.errorMessage).toBe('没有可用更新')
+    expect(store.progress).toBeNull()
+  })
+
+  it('cancelDownload stops the download and returns to available', async () => {
+    const store = useUpdateStore()
+    store.init()
+    api.handlers.available({ version: '2.0.0' })
+    api.handlers['download-progress']({ percent: 10, transferred: 10, total: 100, bytesPerSecond: 5 })
+    api.cancelUpdateDownload.mockResolvedValue({ success: true })
+
+    await store.cancelDownload()
+
+    expect(api.cancelUpdateDownload).toHaveBeenCalledTimes(1)
+    expect(store.status).toBe('available')
+    expect(store.progress).toBeNull()
+  })
+
+  it('ignores the late failure that arrives after the user cancels', async () => {
+    const store = useUpdateStore()
+    store.init()
+    api.handlers.available({ version: '2.0.0' })
+    let rejectDownload: (value: { success: boolean; error?: string }) => void = () => undefined
+    api.downloadUpdate.mockImplementation(
+      () => new Promise((resolve) => {
+        rejectDownload = resolve
+      })
+    )
+    api.cancelUpdateDownload.mockResolvedValue({ success: true })
+
+    const pending = store.download()
+    await store.cancelDownload()
+    expect(store.status).toBe('available')
+
+    rejectDownload({ success: false, error: 'cancelled' })
+    await pending
+
+    expect(store.status).toBe('available')
+    expect(store.errorMessage).toBe('')
+  })
+
+  it('install flushes the recovery snapshot before installing', async () => {
+    const store = useUpdateStore()
+    store.init()
+    api.installUpdate.mockResolvedValue({ success: true })
+
+    await store.install()
+
+    expect(fileStoreMock.writeRecoverySnapshot).toHaveBeenCalledTimes(1)
+    expect(api.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('install reports a failure instead of staying silent', async () => {
+    const store = useUpdateStore()
+    store.init()
+    api.installUpdate.mockResolvedValue({ success: false, error: '启动安装失败' })
+
+    await store.install()
+
+    expect(store.status).toBe('error')
+    expect(store.errorMessage).toBe('启动安装失败')
+    expect(store.dialogOpen).toBe(true)
   })
 
   it('openReleases opens the releases page and closes the dialog on success', async () => {

@@ -4,6 +4,11 @@ copyright: Copyright © 2026 Inkase Team
 directories:
   output: dist
   buildResources: build
+# 安装包压缩等级：7z -mx=9。
+# 真正省体积的是下面的 nsis.differentialPackage: false —— 关掉差分打包后
+# electron-builder 才会启用「固实压缩」（differential 模式下强制 solid=false、
+# -mx=7、字典 1 MB）。本项目更新只做版本检查 + 跳转/下载，从不使用差分补丁。
+compression: maximum
 electronLanguages:
   - en-US
   - zh-CN
@@ -17,6 +22,22 @@ files:
   - '!**/node_modules/.bin'
   - '!**/*.map'
   - '!**/node_modules/pdfjs-dist/**'
+  # 运行期只需要 out/ + package.json + 生产依赖。
+  # 源码、文档站点、构建脚本、锁文件、增量编译缓存都不该进安装包。
+  - '!src/**'
+  - '!electron/**'
+  - '!shared/**'
+  - '!website/**'
+  - '!docs/**'
+  - '!scripts/**'
+  - '!patches/**'
+  - '!**/*.tsbuildinfo'
+  - '!pnpm-lock.yaml'
+  - '!{CLAUDE,README}.md'
+  - '!electron.vite.config.ts'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,index.html,tailwind.config.js,postcss.config.js,vitest.config.ts,eslint.config.mjs}'
+  # 仓库根目录若残留 draw.io 备份目录（42 MB，与 resources/drawio 重复），绝不能进包
+  - '!.drawio-backup/**'
   # resources/ 全部走 extraResources 落到 `process.resourcesPath`
   # （rg 搜索二进制、使用教程 PDF、draw.io webapp）。
   # 不排除的话它们会被再打一份进 app.asar——drawio 一项就是 45MB 死重。
@@ -58,6 +79,9 @@ win:
 nsis:
   artifactName: '${productName}-${arch}-${version}-Setup.${ext}'
   oneClick: false
+  # 更新由应用内下载 + 静默安装完成，用户从不需要差分补丁；
+  # 关掉它才能让安装包走固实压缩（约省 20 MB）。
+  differentialPackage: false
   perMachine: false
   allowElevation: true
   allowToChangeInstallationDirectory: true

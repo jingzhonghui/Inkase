@@ -112,8 +112,13 @@ export const IPC_CHANNELS = {
   UPDATE: {
     CHECK: 'update:check',
     OPEN_RELEASES: 'update:openReleases',
+    DOWNLOAD: 'update:download',
+    CANCEL_DOWNLOAD: 'update:cancelDownload',
+    INSTALL: 'update:install',
     AVAILABLE: 'update:available',
     NOT_AVAILABLE: 'update:not-available',
+    DOWNLOAD_PROGRESS: 'update:download-progress',
+    DOWNLOADED: 'update:downloaded',
     ERROR: 'update:error'
   },
   DIALOG: {

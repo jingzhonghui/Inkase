@@ -14,6 +14,8 @@ const electronAPI = {
   onAiRunEvent: vi.fn(() => () => undefined),
   onUpdateAvailable: vi.fn(() => () => undefined),
   onUpdateNotAvailable: vi.fn(() => () => undefined),
+  onUpdateDownloadProgress: vi.fn(() => () => undefined),
+  onUpdateDownloaded: vi.fn(() => () => undefined),
   onUpdateError: vi.fn(() => () => undefined),
   checkForUpdates: vi.fn(async () => ({ success: true })),
   syncAttachFolder: vi.fn(async () => ({ success: true })),

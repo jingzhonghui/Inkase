@@ -11,7 +11,52 @@ const releaseNotesHtml = computed(() => {
   return renderMarkdown(notes)
 })
 
+const sizeText = computed(() => {
+  const size = updateStore.info?.size
+  if (!size || size <= 0) return ''
+  return formatBytes(size)
+})
+
+const percentText = computed(() => {
+  const percent = updateStore.progress?.percent ?? 0
+  return `${Math.min(100, Math.max(0, percent)).toFixed(0)}%`
+})
+
+const transferText = computed(() => {
+  const progress = updateStore.progress
+  if (!progress) return ''
+  const parts = [formatBytes(progress.transferred)]
+  if (progress.total > 0) parts.push(formatBytes(progress.total))
+  const text = parts.join(' / ')
+  const speed = formatBytes(progress.bytesPerSecond)
+  return speed ? `${text} · ${speed}/s` : text
+})
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
+}
+
 async function handleDownload(): Promise<void> {
+  await updateStore.download()
+}
+
+async function handleCancel(): Promise<void> {
+  await updateStore.cancelDownload()
+}
+
+async function handleInstall(): Promise<void> {
+  await updateStore.install()
+}
+
+async function handleOpenReleases(): Promise<void> {
   await updateStore.openReleases()
 }
 </script>
@@ -26,13 +71,20 @@ async function handleDownload(): Promise<void> {
         class="update-dialog"
         role="dialog"
         aria-modal="true"
+        aria-labelledby="update-dialog-title"
         @click.stop
       >
         <!-- 发现新版本 -->
         <template v-if="updateStore.status === 'available'">
-          <h3>发现新版本</h3>
+          <h3 id="update-dialog-title">
+            发现新版本
+          </h3>
           <p class="update-version">
             Inkase v{{ updateStore.info?.version }}
+            <span
+              v-if="sizeText"
+              class="update-size"
+            >· {{ sizeText }}</span>
           </p>
           <div
             v-if="releaseNotesHtml"
@@ -52,16 +104,56 @@ async function handleDownload(): Promise<void> {
               class="update-btn update-btn-confirm"
               @click="handleDownload"
             >
-              前往下载
+              下载更新
             </button>
           </div>
         </template>
 
-        <!-- 错误 -->
-        <template v-else-if="updateStore.status === 'error'">
-          <h3>更新失败</h3>
+        <!-- 下载中 -->
+        <template v-else-if="updateStore.status === 'downloading'">
+          <h3 id="update-dialog-title">
+            正在下载更新
+          </h3>
+          <p class="update-version">
+            Inkase v{{ updateStore.info?.version }}
+          </p>
+          <div
+            class="update-progress"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="updateStore.progress?.percent ?? 0"
+          >
+            <div
+              class="update-progress__bar"
+              :style="{ width: percentText }"
+            />
+          </div>
+          <p class="update-progress__meta">
+            <span>{{ percentText }}</span>
+            <span>{{ transferText }}</span>
+          </p>
+          <div class="update-actions">
+            <button
+              type="button"
+              class="update-btn update-btn-cancel"
+              @click="handleCancel"
+            >
+              取消
+            </button>
+          </div>
+        </template>
+
+        <!-- 已下载 -->
+        <template v-else-if="updateStore.status === 'downloaded'">
+          <h3 id="update-dialog-title">
+            更新已就绪
+          </h3>
+          <p class="update-version">
+            Inkase v{{ updateStore.info?.version }}
+          </p>
           <p class="update-message">
-            {{ updateStore.errorMessage }}
+            安装会关闭应用并在完成后自动重启。未保存的内容会写入恢复快照，重启后可恢复。
           </p>
           <div class="update-actions">
             <button
@@ -69,7 +161,48 @@ async function handleDownload(): Promise<void> {
               class="update-btn update-btn-cancel"
               @click="updateStore.dismiss"
             >
+              稍后
+            </button>
+            <button
+              type="button"
+              class="update-btn update-btn-confirm"
+              @click="handleInstall"
+            >
+              重启并安装
+            </button>
+          </div>
+        </template>
+
+        <!-- 错误 -->
+        <template v-else-if="updateStore.status === 'error'">
+          <h3 id="update-dialog-title">
+            更新失败
+          </h3>
+          <p class="update-message">
+            {{ updateStore.errorMessage }}
+          </p>
+          <div class="update-actions">
+            <button
+              type="button"
+              class="update-btn update-btn-text"
+              @click="handleOpenReleases"
+            >
+              前往下载
+            </button>
+            <button
+              type="button"
+              class="update-btn update-btn-cancel"
+              @click="updateStore.dismiss"
+            >
               关闭
+            </button>
+            <button
+              v-if="updateStore.info"
+              type="button"
+              class="update-btn update-btn-confirm"
+              @click="handleDownload"
+            >
+              重试
             </button>
           </div>
         </template>
@@ -111,6 +244,12 @@ async function handleDownload(): Promise<void> {
   color: var(--color-primary);
 }
 
+.update-size {
+  margin-left: 4px;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+
 .update-message {
   margin: 0;
   color: var(--color-text-secondary);
@@ -130,6 +269,29 @@ async function handleDownload(): Promise<void> {
   border-radius: var(--radius-md);
 }
 
+.update-progress {
+  height: 8px;
+  margin: 16px 0 8px;
+  overflow: hidden;
+  background: var(--color-bg-secondary);
+  border-radius: 999px;
+}
+
+.update-progress__bar {
+  height: 100%;
+  background: var(--color-primary);
+  border-radius: inherit;
+  transition: width 0.2s ease;
+}
+
+.update-progress__meta {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--color-text-secondary);
+}
+
 .update-actions {
   display: flex;
   justify-content: flex-end;
@@ -147,6 +309,12 @@ async function handleDownload(): Promise<void> {
 
 .update-btn-cancel {
   background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+}
+
+.update-btn-text {
+  border-color: transparent;
+  background: transparent;
   color: var(--color-text-secondary);
 }
 

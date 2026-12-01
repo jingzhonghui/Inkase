@@ -31,6 +31,18 @@ function submenuByLabel(label: string): HTMLElement | null {
 }
 
 describe('AppHeader 插入对话框事件', () => {
+  it('菜单栏不再保留「插入」菜单（插入动作由编辑器工具栏承担）', async () => {
+    const wrapper = mountHeader()
+    await wrapper.vm.$nextTick()
+
+    const labels = Array.from(wrapper.element.querySelectorAll('.menu-item')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(labels).toEqual(['文件', '编辑', '视图', '帮助'])
+    expect(labels).not.toContain('插入')
+    wrapper.unmount()
+  })
+
   it('响应 editor:showLinkDialog 打开插入链接对话框', async () => {
     const wrapper = mountHeader()
     window.dispatchEvent(new Event('editor:showLinkDialog'))

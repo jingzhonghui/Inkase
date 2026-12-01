@@ -405,17 +405,6 @@ const viewMenu = computed<MenuItem[]>(() => [
   { kind: 'item', label: '设置', action: 'settings', shortcutId: 'app.settings' }
 ])
 
-const insertMenu: MenuItem[] = [
-  { kind: 'item', label: '插入图片', action: 'insert-image', shortcutId: 'insert.image' },
-  { kind: 'item', label: '插入链接', action: 'insert-link', shortcutId: 'insert.link' },
-  { kind: 'divider' },
-  { kind: 'item', label: '插入表格', action: 'insert-table' },
-  { kind: 'item', label: '插入代码块', action: 'insert-code' },
-  { kind: 'item', label: '插入分割线', action: 'insert-hr' },
-  { kind: 'divider' },
-  { kind: 'item', label: '插入附件', action: 'insert-attachment' }
-]
-
 const helpMenu: MenuItem[] = [
   { kind: 'item', label: '检查更新', action: 'check-updates' },
   { kind: 'item', label: '使用文档', action: 'docs' },
@@ -427,7 +416,6 @@ const MENU_DEFS = [
   { name: 'file', label: '文件' },
   { name: 'edit', label: '编辑' },
   { name: 'view', label: '视图' },
-  { name: 'insert', label: '插入' },
   { name: 'help', label: '帮助' }
 ]
 
@@ -435,7 +423,6 @@ const menus = computed<Record<string, MenuItem[]>>(() => ({
   file: fileMenu.value,
   edit: editMenu.value,
   view: viewMenu.value,
-  insert: insertMenu,
   help: helpMenu
 }))
 
@@ -694,24 +681,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
     case 'settings':
       openSettings()
       break
-    case 'insert-image':
-      openImageDialog()
-      break
-    case 'insert-link':
-      openLinkDialog()
-      break
-    case 'insert-table':
-      window.dispatchEvent(new CustomEvent('editor:format', { detail: 'table' }))
-      break
-    case 'insert-code':
-      window.dispatchEvent(new CustomEvent('editor:codeBlock', { detail: { language: '' } }))
-      break
-    case 'insert-hr':
-      window.dispatchEvent(new CustomEvent('editor:format', { detail: 'horizontalRule' }))
-      break
-    case 'insert-attachment':
-      await selectAttachmentFile()
-      break
     case 'check-updates':
       {
         const result = await updateStore.check()
@@ -779,6 +748,10 @@ function chooseFile(accept?: string): Promise<File | null> {
   })
 }
 
+/**
+ * 插入链接/图片的对话框：菜单里的「插入」已移除，这里只服务编辑器一侧的
+ * `editor:showLinkDialog` / `editor:showImageDialog`（工具栏按钮与源码右键菜单）。
+ */
 function openImageDialog(): void {
   imageSrc.value = ''
   imageAlt.value = ''
@@ -824,18 +797,6 @@ async function selectImageFile(): Promise<void> {
     })
   )
   imageDialogOpen.value = false
-}
-
-async function selectAttachmentFile(): Promise<void> {
-  const file = await chooseFile()
-  if (!file) return
-  const result = await fileStore.addAttachment(file)
-  if (!result.success || !result.path) return
-  window.dispatchEvent(
-    new CustomEvent('editor:attachment', {
-      detail: { path: result.path, name: file.name }
-    })
-  )
 }
 
 /**

@@ -1,7 +1,7 @@
 import { clipboard, contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS } from './ipc/channels'
 import type { MdxAttachmentAsset, MdxDocument } from './mdx/schema'
-import type { UpdateInfoPayload } from './updater'
+import type { UpdateInfoPayload, UpdateProgressPayload } from './updater'
 import type { LaunchTarget } from './launch-target'
 import type {
   AiConfigInput,
@@ -25,7 +25,7 @@ import type {
 import type { XmindImportWarnings } from '../shared/mindmap/xmind'
 import type { FileLinkRecord, GraphPayload } from '../shared/graph/types'
 
-export type { UpdateInfoPayload }
+export type { UpdateInfoPayload, UpdateProgressPayload }
 
 export { IPC_CHANNELS }
 
@@ -484,9 +484,14 @@ export interface ElectronAPI {
 
   // 自动更新
   checkForUpdates: () => Promise<{ success: boolean; error?: string }>
+  downloadUpdate: () => Promise<{ success: boolean; error?: string }>
+  cancelUpdateDownload: () => Promise<{ success: boolean }>
+  installUpdate: () => Promise<{ success: boolean; error?: string }>
   openReleasesPage: () => Promise<{ success: boolean; error?: string }>
   onUpdateAvailable: (callback: (info: UpdateInfoPayload) => void) => () => void
   onUpdateNotAvailable: (callback: (info: UpdateInfoPayload) => void) => () => void
+  onUpdateDownloadProgress: (callback: (progress: UpdateProgressPayload) => void) => () => void
+  onUpdateDownloaded: (callback: () => void) => () => void
   onUpdateError: (callback: (error: { message: string }) => void) => () => void
 
   // AI 助手
@@ -743,6 +748,9 @@ const api: ElectronAPI = {
 
   // 自动更新
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CHECK),
+  downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.DOWNLOAD),
+  cancelUpdateDownload: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CANCEL_DOWNLOAD),
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.INSTALL),
   openReleasesPage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.OPEN_RELEASES),
   onUpdateAvailable: (callback) => {
     const handler = (_event: unknown, info: UpdateInfoPayload): void => callback(info)
@@ -753,6 +761,16 @@ const api: ElectronAPI = {
     const handler = (_event: unknown, info: UpdateInfoPayload): void => callback(info)
     ipcRenderer.on(IPC_CHANNELS.UPDATE.NOT_AVAILABLE, handler)
     return () => ipcRenderer.removeListener(IPC_CHANNELS.UPDATE.NOT_AVAILABLE, handler)
+  },
+  onUpdateDownloadProgress: (callback) => {
+    const handler = (_event: unknown, progress: UpdateProgressPayload): void => callback(progress)
+    ipcRenderer.on(IPC_CHANNELS.UPDATE.DOWNLOAD_PROGRESS, handler)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.UPDATE.DOWNLOAD_PROGRESS, handler)
+  },
+  onUpdateDownloaded: (callback) => {
+    const handler = (): void => callback()
+    ipcRenderer.on(IPC_CHANNELS.UPDATE.DOWNLOADED, handler)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.UPDATE.DOWNLOADED, handler)
   },
   onUpdateError: (callback) => {
     const handler = (_event: unknown, error: { message: string }): void => callback(error)

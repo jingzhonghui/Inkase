@@ -37,7 +37,14 @@ import {
   stopInstanceService,
   touchHeartbeat
 } from './instance-broker'
-import { initUpdater, checkForUpdates, openReleasesPage } from './updater'
+import {
+  initUpdater,
+  checkForUpdates,
+  downloadUpdate,
+  cancelUpdateDownload,
+  installUpdate,
+  openReleasesPage
+} from './updater'
 import { inspectLaunchTarget, parseLaunchTargets, type LaunchTarget } from './launch-target'
 import { SyncEngine } from './sync/engine'
 import { GitSyncProvider } from './sync/git-provider'
@@ -415,6 +422,9 @@ async function bootstrap(): Promise<void> {
     // 自动更新 handlers
     ipcMain.handle(IPC_CHANNELS.UPDATE.CHECK, () => checkForUpdates())
     ipcMain.handle(IPC_CHANNELS.UPDATE.OPEN_RELEASES, () => openReleasesPage())
+    ipcMain.handle(IPC_CHANNELS.UPDATE.DOWNLOAD, () => downloadUpdate())
+    ipcMain.handle(IPC_CHANNELS.UPDATE.CANCEL_DOWNLOAD, () => cancelUpdateDownload())
+    ipcMain.handle(IPC_CHANNELS.UPDATE.INSTALL, () => installUpdate())
 
     markAppRunning()
 
