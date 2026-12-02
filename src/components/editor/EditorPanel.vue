@@ -15,7 +15,7 @@ import PreviewPanel from './PreviewPanel.vue'
 import MarkdownToolbar from './MarkdownToolbar.vue'
 import HtmlPreview from './HtmlPreview.vue'
 import TabBar from './TabBar.vue'
-import { resolveEditor } from './editor-registry'
+import { resolveEditor, editorRegistryRevision } from './editor-registry'
 import { Splitpanes, Pane } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
 
@@ -91,13 +91,15 @@ const isHtmlPreviewOn = computed(() => isHtmlTab.value && fileStore.htmlPreviewA
  * 返回 `null` 时落到下面的纯文本 / 即时渲染 / 分屏三支——那是内核的文本编辑能力，
  * 不属于任何格式。
  */
-const resolvedEditor = computed(() =>
-  resolveEditor({
+const resolvedEditor = computed(() => {
+  // 先读版本号建立响应式依赖：插件可能在 EditorPanel 挂载后才登记编辑器
+  void editorRegistryRevision()
+  return resolveEditor({
     format: fileStore.activeTab?.fileInfo?.format ?? 'text',
     fileName: fileStore.activeTab?.fileInfo?.name ?? '',
     readOnly: false
   })
-)
+})
 
 /**
  * Markdown 编辑工具栏的显示条件：有文档、不在工作台、且确实是 Markdown 文档。

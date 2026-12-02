@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { h } from 'vue'
 import { registerBuiltinEditors } from '../builtin-editors'
-import { registerEditor, resetEditorRegistry, resolveEditor } from '../editor-registry'
+import { registerEditor, resetEditorRegistry, resolveEditor, editorRegistryRevision } from '../editor-registry'
 
 const stub = { render: () => h('div') }
 const ctx = (fileName: string, format = 'text' as const) =>
@@ -33,5 +33,14 @@ describe('editor registry', () => {
     expect(resolveEditor(ctx('doc.pdf', 'pdf'))?.id).toBe('core.pdf')
     expect(resolveEditor(ctx('map.inkmind', 'mindmap'))?.id).toBe('core.mindmap')
     expect(resolveEditor(ctx('flow.drawio', 'diagram'))?.id).toBe('core.diagram')
+  })
+
+  it('版本号随登记与注销变化（插件后注册时界面能重算）', () => {
+    const start = editorRegistryRevision()
+    const off = registerEditor({ id: 'acme.pdf', match: (c) => c.format === 'pdf', component: stub })
+    expect(editorRegistryRevision()).toBeGreaterThan(start)
+    const afterRegister = editorRegistryRevision()
+    off()
+    expect(editorRegistryRevision()).toBeGreaterThan(afterRegister)
   })
 })

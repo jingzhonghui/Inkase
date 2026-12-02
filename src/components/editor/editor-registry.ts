@@ -10,6 +10,7 @@
  * 2. **没匹配返回 `null`**：调用方兜底到内核的纯文本 / 即时渲染 / 分屏三支，绝不白屏。
  * 3. 这里只负责「组件是谁」，组件内部的资源与状态仍归组件自己——注册表不持有实例。
  */
+import { ref } from 'vue'
 import type { Component } from 'vue'
 import type { DocumentFormat } from '../../../shared/documents/format'
 
@@ -29,12 +30,31 @@ export interface EditorDefinition {
 
 const editors: EditorDefinition[] = []
 
+/**
+ * 版本号，只增不减。
+ *
+ * 注册表本身是普通数组，Vue 感知不到它的变化；而解析结果是 `computed`。插件如果
+ * 在 `EditorPanel` 挂载**之后**才登记编辑器（热重载、延迟加载都能走到这条路），
+ * 没有这个版本号，界面会继续用解析不到的旧结果。
+ * 用法：`computed(() => (editorRegistryRevision(), resolveEditor(ctx)))`。
+ */
+const revision = ref(0)
+
+/** 读一次即建立响应式依赖，见 `revision` 的注释 */
+export function editorRegistryRevision(): number {
+  return revision.value
+}
+
 /** 登记一个编辑器，返回注销函数（插件停用/热重载时调用） */
 export function registerEditor(def: EditorDefinition): () => void {
   editors.push(def)
+  revision.value += 1
   return () => {
     const index = editors.indexOf(def)
-    if (index >= 0) editors.splice(index, 1)
+    if (index >= 0) {
+      editors.splice(index, 1)
+      revision.value += 1
+    }
   }
 }
 
@@ -50,4 +70,5 @@ export function resolveEditor(ctx: EditorMatchContext): EditorDefinition | null 
 /** 清空注册表。测试用；应用启动时需再调 `registerBuiltinEditors()` */
 export function resetEditorRegistry(): void {
   editors.length = 0
+  revision.value += 1
 }
