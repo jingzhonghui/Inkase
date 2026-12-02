@@ -22,6 +22,8 @@ import {
 import { createPluginHost, type PluginHost } from '../../plugins/host'
 import { createDocumentBroker } from '../../plugins/document-broker'
 import { useFileStore } from '../../stores/file'
+import { useOutlineStore } from '../../stores/outline'
+import { PDF_ZOOM_PROFILE, useZoomStore } from '../../stores/zoom'
 import { hashDocumentContent } from '../../utils/ai/document-revision'
 
 const props = withDefaults(
@@ -49,6 +51,17 @@ let host: PluginHost | null = null
 let handshakeTimer: ReturnType<typeof setTimeout> | null = null
 
 const fileStore = useFileStore()
+const outlineStore = useOutlineStore()
+const zoomStore = useZoomStore()
+
+/**
+ * 插件当前缩放。插件是缩放的真实来源：它每次变化都经 `zoom.set` 报上来，
+ * 这里写进 zoom store 供状态栏读取。反过来状态栏改缩放时，用这个值做去重，
+ * 避免「上报 → 写 store → 又下发」的回环。
+ */
+let pluginScale = 1
+let hasPluginScale = false
+let disposeFit: (() => void) | null = null
 
 function clearHandshakeTimer(): void {
   if (handshakeTimer !== null) {
@@ -88,6 +101,8 @@ async function sendDocumentOpen(): Promise<void> {
   if (!host) return
   const tab = fileStore.activeTab
   if (!tab?.fileInfo) return
+  // 目录解析是异步的：先进入加载态，插件随后发 outline.set
+  outlineStore.setLoading('pdf')
   await host.openDocument({
     tabId: props.tabId,
     fileName: tab.fileInfo.name,
@@ -125,7 +140,22 @@ function createHost(target: PluginChannel): PluginHost | null {
     broker,
     // 单文件文档才有磁盘路径可读；容器类由后续计划补
     documentPath: tab?.fileInfo?.path,
-    signAsset: (input) => api.signPluginAsset(input)
+    signAsset: (input) => api.signPluginAsset(input),
+    // PDF 目录：插件解析后发布，宿主写进侧栏大纲
+    onOutline: (items) => outlineStore.setHeadings(items, 'pdf'),
+    onOutlineActive: (page) => {
+      let active = -1
+      outlineStore.headings.forEach((item, index) => {
+        if (typeof item.page === 'number' && item.page <= page) active = index
+      })
+      outlineStore.setActiveIndex(active)
+    },
+    // 插件缩放 → 状态栏百分比
+    onZoom: (scale) => {
+      pluginScale = scale
+      hasPluginScale = true
+      zoomStore.set(props.tabId, scale, PDF_ZOOM_PROFILE)
+    }
   })
 }
 
@@ -142,8 +172,33 @@ function createChannel(): void {
   window.addEventListener('message', channel.handleMessage)
 }
 
+/** 侧栏大纲点击：按索引取页码，转给插件滚动过去 */
+function handleOutlineJump(event: Event): void {
+  const index = (event as CustomEvent<{ index: number }>).detail?.index
+  if (typeof index !== 'number') return
+  const page = outlineStore.headings[index]?.page
+  if (typeof page === 'number' && host) void host.gotoPage(page)
+}
+
+// 状态栏改缩放（档位 / 下拉 / 适应）→ 下发给插件。
+// 插件首次上报前不接管：否则默认值 1 会把它自己的 1.2 顶掉。
+watch(
+  () => zoomStore.raw(props.tabId),
+  (value) => {
+    if (!hasPluginScale) return
+    if (typeof value !== 'number') return
+    if (Math.abs(value - pluginScale) < 0.005) return
+    void host?.setZoom(value)
+  }
+)
+
 onMounted(() => {
   createChannel()
+  window.addEventListener('inkase:outline-jump', handleOutlineJump)
+  // 让状态栏下拉里出现「适应宽度」
+  disposeFit = zoomStore.registerFit(props.tabId, () => {
+    void host?.fitWidth()
+  })
 })
 
 // 换插件（同一个标签被别的插件接管）时重建通道，避免旧通道继续接收新插件的消息
@@ -170,7 +225,12 @@ function teardown(): void {
   }
 }
 
-onBeforeUnmount(teardown)
+onBeforeUnmount(() => {
+  window.removeEventListener('inkase:outline-jump', handleOutlineJump)
+  disposeFit?.()
+  disposeFit = null
+  teardown()
+})
 
 defineExpose({ state, errorText, channel: () => channel })
 </script>

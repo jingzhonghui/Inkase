@@ -12,26 +12,47 @@
       body {
         margin: 0;
         height: 100%;
-        overflow: auto;
+        overflow: hidden; /* 滚动只发生在 #viewport，滚动条才是可拖动的页面滚动条 */
         background: var(--plugin-bg, #f5f5f5);
         font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
       }
       #app {
         display: flex;
         flex-direction: column;
-        min-height: 100%;
+        min-height: 0;
+        height: 100%;
       }
+      /* 连续纵向滚动容器：所有页按顺序垂直排列，可拖动右侧滚动条 */
+      #viewport {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 12px 0;
+      }
+      .page {
+        position: relative;
+        margin: 0 auto 12px;
+        background: #fff;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+      }
+      .page canvas {
+        display: block;
+      }
+      /* 底部工具栏：页码在底部，缩放进 Ctrl+滚轮，不再放 +/- 按钮 */
       #toolbar {
-        position: sticky;
-        top: 0;
-        z-index: 1;
+        flex: 0 0 auto;
         display: flex;
         gap: 8px;
         align-items: center;
         justify-content: center;
         padding: 6px 10px;
         background: rgba(255, 255, 255, 0.92);
-        border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+        border-top: 1px solid rgba(0, 0, 0, 0.08);
         font-size: 13px;
       }
       #toolbar button {
@@ -52,39 +73,29 @@
         text-align: center;
         font-variant-numeric: tabular-nums;
       }
-      #viewport {
-        flex: 1;
-        display: flex;
-        justify-content: center;
-        padding: 12px;
-      }
-      canvas {
-        max-width: 100%;
-        height: auto;
-        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-        background: #fff;
-      }
       #status {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         padding: 24px;
-        text-align: center;
         color: #888;
         font-size: 13px;
+        pointer-events: none;
       }
     </style>
   </head>
   <body>
     <div id="app">
+      <div id="viewport">
+        <p id="status">正在加载 PDF…</p>
+      </div>
       <div id="toolbar" hidden>
         <button id="prev" type="button" title="上一页">‹</button>
         <span id="page-info">– / –</span>
         <button id="next" type="button" title="下一页">›</button>
-        <button id="zoom-out" type="button" title="缩小">−</button>
-        <button id="zoom-in" type="button" title="放大">+</button>
       </div>
-      <div id="viewport">
-        <canvas id="canvas"></canvas>
-      </div>
-      <p id="status">正在加载 PDF…</p>
     </div>
     <script type="module" src="./src/main.js"></script>
   </body>

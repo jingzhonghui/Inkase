@@ -57,4 +57,44 @@ describe('内置 PDF 插件', () => {
     expect(script).toContain('pdf.min.mjs')
     expect(script).toContain('pdf.worker.min.mjs')
   })
+
+  it('使用 legacy 构建，避免 Chromium 132 缺 toHex 时 PDF 打不开', () => {
+    const script = readFileSync(join(ROOT, 'scripts', 'build-plugins.mjs'), 'utf-8')
+    // 现代构建的 worker 依赖 Uint8Array.prototype.toHex，Electron 34 没有
+    expect(script).toContain('legacy/build/pdf.min.mjs')
+    expect(script).toContain('legacy/build/pdf.worker.min.mjs')
+    expect(script).not.toMatch(/['"]build\/pdf\.min\.mjs['"]/)
+  })
+
+  it('阅读器是连续纵向滚动 + Ctrl 滚轮缩放，工具栏在底部且不再有缩放按钮', () => {
+    const html = read('index.html')
+    const js = read('src/main.js')
+
+    // 缩放改成 Ctrl+滚轮，页面上不再出现 +/- 按钮
+    expect(html).not.toContain('zoom-in')
+    expect(html).not.toContain('zoom-out')
+    expect(js).toContain('event.ctrlKey')
+    expect(js).toContain('RENDER_MARGIN')
+    expect(js).toContain('scrollToPage')
+
+    // 工具栏在滚动容器之后（即底部），而不是顶部
+    expect(html.indexOf('id="toolbar"')).toBeGreaterThan(html.indexOf('id="viewport"'))
+  })
+
+  it('发布 PDF 目录并按视口中线判定当前页', () => {
+    const js = read('src/main.js')
+    // 目录：解析大纲并按索引跳页
+    expect(js).toContain('getOutline()')
+    expect(js).toContain("request('outline.set'")
+    expect(js).toContain("handle('document.gotoPage'")
+    // 当前页用中线，避免「看到第 5 页却记成第 4 页」
+    expect(js).toContain('clientHeight / 2')
+  })
+
+  it('缩放回传状态栏，并响应状态栏的缩放/适应宽度', () => {
+    const js = read('src/main.js')
+    expect(js).toContain("request('zoom.set'")
+    expect(js).toContain("handle('document.setZoom'")
+    expect(js).toContain("handle('document.fitWidth'")
+  })
 })

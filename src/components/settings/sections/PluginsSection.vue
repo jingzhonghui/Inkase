@@ -23,6 +23,7 @@ const CAPABILITY_LABELS: Record<PluginCapability, string> = {
   state: '保存阅读位置等私有状态',
   'ui:menu': '显示右键菜单',
   'ui:status': '更新状态栏指标',
+  'ui:outline': '显示侧栏大纲（目录）',
   'clipboard:write': '写入剪贴板',
   'network:external': '用浏览器打开链接',
   'fs:user-pick': '弹出文件选择框'

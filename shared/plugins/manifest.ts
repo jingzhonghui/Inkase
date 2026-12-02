@@ -22,6 +22,7 @@ export const PLUGIN_CAPABILITIES = [
   'state',
   'ui:menu',
   'ui:status',
+  'ui:outline',
   'clipboard:write',
   'network:external',
   'fs:user-pick'

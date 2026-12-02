@@ -52,6 +52,11 @@ export const METHOD_CAPABILITIES: Record<string, PluginCapability | null> = {
   // UI
   'menu.show': 'ui:menu',
   'status.set': 'ui:status',
+  // 缩放读数：只是一个数字，不涉及用户数据，无需声明能力
+  'zoom.set': null,
+  // 侧栏大纲（PDF 目录）：发布条目 + 同步当前高亮
+  'outline.set': 'ui:outline',
+  'outline.active': 'ui:outline',
   // 系统
   'clipboard.writeText': 'clipboard:write',
   'shell.openExternal': 'network:external',

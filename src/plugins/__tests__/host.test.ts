@@ -4,7 +4,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { createPluginHost, resetPluginState } from '../host'
 import { createDocumentBroker } from '../document-broker'
 
-function setup(capabilities: string[] = []) {
+function setup(
+  capabilities: string[] = [],
+  extra: {
+    onOutline?: (items: Array<{ level: number; text: string; page: number | null }>) => void
+    onOutlineActive?: (page: number) => void
+    onZoom?: (scale: number) => void
+  } = {}
+) {
   const posts: unknown[] = []
   const handlers = new Map<string, (params: unknown) => unknown>()
   const channel = {
@@ -41,7 +48,8 @@ function setup(capabilities: string[] = []) {
     capabilities: new Set(capabilities),
     broker,
     documentPath: 'C:/docs/a.pdf',
-    signAsset
+    signAsset,
+    ...extra
   })
 
   const call = (method: string, params: unknown) => {
@@ -101,6 +109,59 @@ describe('plugin host（插件 → 宿主的请求分发）', () => {
       await Promise.resolve(call('state.get', { tabId: 't1', key: 'pdf.position' }))
     ).toEqual({ page: 3 })
     expect(await Promise.resolve(call('state.get', { tabId: 't1', key: 'nope' }))).toBeNull()
+  })
+
+  it('dispose 后标签级状态仍保留，切回同一标签能恢复阅读位置', async () => {
+    resetPluginState()
+    const first = setup(['state'])
+    await Promise.resolve(
+      first.call('state.set', { tabId: 't1', key: 'pdf.position', value: { page: 30 } })
+    )
+    first.host.dispose()
+
+    // 模拟切走标签后再切回：卸载旧宿主、新建一个同 pluginId + tabId 的宿主
+    const second = setup(['state'])
+    expect(
+      await Promise.resolve(second.call('state.get', { tabId: 't1', key: 'pdf.position' }))
+    ).toEqual({ page: 30 })
+  })
+
+  it('outline.set 过滤畸形条目并交给宿主，outline.active 上报当前页', async () => {
+    const onOutline = vi.fn()
+    const onOutlineActive = vi.fn()
+    const { call } = setup(['ui:outline'], { onOutline, onOutlineActive })
+
+    await Promise.resolve(
+      call('outline.set', {
+        tabId: 't1',
+        items: [
+          { level: 2, text: '引言', page: 3 },
+          { level: 0, text: '', page: 1 },
+          { level: 1, text: '附录', page: null }
+        ]
+      })
+    )
+    expect(onOutline).toHaveBeenCalledWith([
+      { level: 2, text: '引言', page: 3 },
+      { level: 1, text: '附录', page: null }
+    ])
+
+    await Promise.resolve(call('outline.active', { tabId: 't1', page: 3 }))
+    expect(onOutlineActive).toHaveBeenCalledWith(3)
+  })
+
+  it('没有声明 ui:outline 时不能发布目录', async () => {
+    const { call } = setup([])
+    await expect(Promise.resolve(call('outline.set', { tabId: 't1', items: [] }))).rejects.toMatchObject(
+      { code: 'E_PERMISSION' }
+    )
+  })
+
+  it('zoom.set 上报缩放倍率（无需声明能力）', async () => {
+    const onZoom = vi.fn()
+    const { call } = setup([], { onZoom })
+    await Promise.resolve(call('zoom.set', { tabId: 't1', scale: 1.75 }))
+    expect(onZoom).toHaveBeenCalledWith(1.75)
   })
 
   it('没有文档路径时 asset.url 明确报错，不返回坏 URL', async () => {

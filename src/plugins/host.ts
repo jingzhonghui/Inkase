@@ -21,6 +21,13 @@ export interface SignAssetInput {
   allow: string[]
 }
 
+/** 侧栏大纲条目（PDF 目录）；宿主只当作数据渲染 */
+export interface OutlineItem {
+  level: number
+  text: string
+  page: number | null
+}
+
 export interface CreatePluginHostOptions {
   channel: PluginChannel
   pluginId: string
@@ -31,11 +38,23 @@ export interface CreatePluginHostOptions {
   documentPath?: string
   /** 由主进程签发资产 token */
   signAsset: (input: SignAssetInput) => Promise<{ success: boolean; data?: { url: string }; error?: string }>
+  /** 插件发布侧栏大纲（PDF 目录） */
+  onOutline?: (items: OutlineItem[]) => void
+  /** 插件报告当前页，宿主据此高亮大纲 */
+  onOutlineActive?: (page: number) => void
+  /** 插件报告缩放倍率，宿主据此更新状态栏读数 */
+  onZoom?: (scale: number) => void
 }
 
 export interface PluginHost {
   /** 宿主 → 插件：打开文档（握手成功后立刻发） */
   openDocument(payload: Record<string, unknown>): Promise<void>
+  /** 宿主 → 插件：跳到指定页（侧栏大纲点击） */
+  gotoPage(page: number): Promise<void>
+  /** 宿主 → 插件：设置缩放（状态栏下拉/档位） */
+  setZoom(scale: number): Promise<void>
+  /** 宿主 → 插件：适应宽度（状态栏「适应宽度」） */
+  fitWidth(): Promise<void>
   /** 宿主 → 插件：关闭文档 */
   closeDocument(): Promise<void>
   dispose(): void
@@ -169,6 +188,40 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     return { url: result.data.url }
   })
 
+  handle('outline.set', (params) => {
+    resolveTabId(params, opts.tabId)
+    const raw = Array.isArray(params.items) ? params.items : []
+    const items: OutlineItem[] = []
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') continue
+      const item = entry as Record<string, unknown>
+      if (typeof item.text !== 'string' || item.text.length === 0) continue
+      const level = Number(item.level)
+      const page = item.page === null || item.page === undefined ? null : Number(item.page)
+      items.push({
+        level: Number.isFinite(level) && level > 0 ? Math.floor(level) : 1,
+        text: item.text,
+        page: page !== null && Number.isFinite(page) && page > 0 ? Math.floor(page) : null
+      })
+    }
+    opts.onOutline?.(items)
+    return undefined
+  })
+
+  handle('outline.active', (params) => {
+    resolveTabId(params, opts.tabId)
+    const page = Number(params.page)
+    if (Number.isFinite(page) && page > 0) opts.onOutlineActive?.(Math.floor(page))
+    return undefined
+  })
+
+  handle('zoom.set', (params) => {
+    resolveTabId(params, opts.tabId)
+    const scale = Number(params.scale)
+    if (Number.isFinite(scale) && scale > 0) opts.onZoom?.(scale)
+    return undefined
+  })
+
   handle('log', ({ level, message }) => {
     const prefix = `[plugin:${opts.pluginId}]`
     if (level === 'error') console.error(prefix, message)
@@ -181,12 +234,24 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     async openDocument(payload) {
       await opts.channel.invoke('document.open', payload)
     },
+    async gotoPage(page) {
+      await opts.channel.invoke('document.gotoPage', { page })
+    },
+    async setZoom(scale) {
+      await opts.channel.invoke('document.setZoom', { scale })
+    },
+    async fitWidth() {
+      await opts.channel.invoke('document.fitWidth', {})
+    },
     async closeDocument() {
       await opts.channel.invoke('document.close', { tabId: opts.tabId })
     },
     dispose() {
+      // **不清理标签级状态**：标签切换会整体卸载/重建编辑器（`EditorPanel` 用
+      // `:key="activeTabId"`），dispose 因此会被频繁调用。在这里删掉状态，会让
+      // 「读到第 30 页、切走再切回又回第一页」。状态只有几十字节，留到进程结束
+      // 没有负担；真正关闭标签时的清理留给后续按 tabId 回收。
       for (const off of disposers.splice(0)) off()
-      stateByPlugin.get(opts.pluginId)?.delete(opts.tabId)
     }
   }
 }

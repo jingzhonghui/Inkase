@@ -24,10 +24,17 @@ const optional = process.argv.includes('--optional')
 const pluginDir = join(root, 'resources', 'plugins', 'inkase.pdf')
 const vendorDir = join(pluginDir, 'vendor')
 
-/** pdf.js 的运行时只需要这两个文件：主库 + worker */
+/**
+ * pdf.js 的运行时只需要这两个文件：主库 + worker。
+ *
+ * **必须用 `legacy` 构建**：现代构建的 worker 依赖 `Uint8Array.prototype.toHex`，
+ * 而本应用所在的 Electron 34 / Chromium 132 还没有这个 API（Chromium 133+ 才有）。
+ * 用现代构建会在 `getDocument` 时报 `a.toHex is not a function`，表现为 PDF 一直
+ * 停在「正在加载」。内核的 `PdfViewer.vue` 用的是同一套 legacy 产物。
+ */
 const FILES = [
-  ['build/pdf.min.mjs', 'pdf.min.mjs'],
-  ['build/pdf.worker.min.mjs', 'pdf.worker.min.mjs']
+  ['legacy/build/pdf.min.mjs', 'pdf.min.mjs'],
+  ['legacy/build/pdf.worker.min.mjs', 'pdf.worker.min.mjs']
 ]
 
 function fail(message) {

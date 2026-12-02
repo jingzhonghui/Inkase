@@ -58,10 +58,13 @@ describe('插件端到端', () => {
       'export.image',
       'log',
       'menu.show',
+      'outline.active',
+      'outline.set',
       'shell.openExternal',
       'state.get',
       'state.set',
-      'status.set'
+      'status.set',
+      'zoom.set'
     ])
   })
 
