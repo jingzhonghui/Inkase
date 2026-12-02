@@ -207,6 +207,12 @@ export const IPC_CHANNELS = {
   },
   PLUGIN: {
     /** invoke() → { plugins, errors }；每次调用都重新扫描，插件装完不必重启 */
-    LIST: 'plugin:list'
+    LIST: 'plugin:list',
+    /** invoke({ id, enabled }) → 最新 PluginListItem[] */
+    ENABLE: 'plugin:enable',
+    /** invoke(id) → 在文件管理器中定位插件目录 */
+    REVEAL: 'plugin:reveal',
+    /** invoke() → 重新扫描并返回最新列表 */
+    RELOAD: 'plugin:reload'
   }
 } as const

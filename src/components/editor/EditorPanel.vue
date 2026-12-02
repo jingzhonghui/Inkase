@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { IconSourceCode, IconWorldWww } from '@tabler/icons-vue'
 import { useFileStore } from '../../stores/file'
+import { usePluginStore } from '../../stores/plugins'
 import { useAiStore } from '../../stores/ai'
 import { useGraphStore } from '../../stores/graph'
 import { useWorkspaceStore } from '../../stores/workspace'
@@ -14,6 +15,7 @@ import IrEditor from './IrEditor.vue'
 import PreviewPanel from './PreviewPanel.vue'
 import MarkdownToolbar from './MarkdownToolbar.vue'
 import HtmlPreview from './HtmlPreview.vue'
+import PluginUnavailable from '../plugins/PluginUnavailable.vue'
 import TabBar from './TabBar.vue'
 import { resolveEditor, editorRegistryRevision } from './editor-registry'
 import { pluginCapabilities } from '../../plugins/registry'
@@ -27,6 +29,7 @@ import 'splitpanes/dist/splitpanes.css'
 const GraphView = defineAsyncComponent(() => import('../graph/GraphView.vue'))
 
 const fileStore = useFileStore()
+const pluginStore = usePluginStore()
 const aiStore = useAiStore()
 const graphStore = useGraphStore()
 const workspaceStore = useWorkspaceStore()
@@ -119,6 +122,50 @@ const editorProps = computed(() => {
 })
 
 /**
+ * 插件不可用时的占位信息；`null` 表示不该出占位页。
+ *
+ * 判据**不是**「解析不到编辑器」：`resolveEditor` 对 `.txt`、`.sh` 也返回 null，
+ * 那是正常回退到文本编辑器。只有「有插件认领这个格式，但它现在不可用」才算出问题。
+ */
+const unavailable = computed(() => {
+  if (resolvedEditor.value) return null
+  const tab = fileStore.activeTab
+  if (!tab?.fileInfo) return null
+
+  const fileName = tab.fileInfo.name
+  const owner = pluginStore.items.find((item) =>
+    item.formats.some((pattern) => {
+      const match = /^\*(\.[^*/\\{}[\]]+)$/.exec(pattern)
+      return match ? fileName.toLowerCase().endsWith(match[1]!.toLowerCase()) : false
+    })
+  )
+  if (!owner) return null
+
+  const reason: 'disabled' | 'missing' | 'error' =
+    owner.status === 'error' ? 'error' : owner.enabled ? 'missing' : 'disabled'
+
+  return {
+    fileName,
+    format: tab.fileInfo.format,
+    reason,
+    errorCode: owner.error?.code
+  }
+})
+
+/** 启用插件后重新打开当前文件（store 会按新的注册表重新解析） */
+async function enableOwnerAndOpen(): Promise<boolean> {
+  const tab = fileStore.activeTab
+  if (!tab?.fileInfo) return false
+  const fileName = tab.fileInfo.name
+  const owner = pluginStore.items.find((item) =>
+    item.formats.some((pattern) => fileName.toLowerCase().endsWith(pattern.replace(/^\*/, '').toLowerCase()))
+  )
+  if (!owner) return false
+  await pluginStore.setEnabled(owner.id, true)
+  return pluginStore.items.find((item) => item.id === owner.id)?.enabled === true
+}
+
+/**
  * Markdown 编辑工具栏的显示条件：有文档、不在工作台、且确实是 Markdown 文档。
  *
  * 判据是 `fileStore.isMarkdownDocument`，**不要**换成 `isEditableMarkdownFormat(format)`：
@@ -202,10 +249,17 @@ function onPreviewScroll(ratio: number): void {
         />
       </button>
 
+      <!-- 插件不可用：有插件认领这个格式，但它被停用/加载失败/没装 -->
+      <PluginUnavailable
+        v-if="!resolvedEditor && unavailable"
+        v-bind="unavailable"
+        :on-enable="enableOwnerAndOpen"
+      />
+
       <!-- 格式编辑器：按 format 从注册表解析（图片 / PDF / 思维导图 / 图表，插件亦可登记） -->
       <component
         :is="resolvedEditor.component"
-        v-if="resolvedEditor"
+        v-else-if="resolvedEditor"
         v-bind="editorProps"
         :key="`${resolvedEditor.id}-${fileStore.activeTabId || 'new'}`"
       />
