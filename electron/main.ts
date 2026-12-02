@@ -1,5 +1,6 @@
 import { app, shell, BrowserWindow, ipcMain, screen, safeStorage } from 'electron'
 import * as fs from 'fs'
+import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { IPC_CHANNELS } from './ipc/channels'
@@ -62,6 +63,11 @@ import {
 } from './plugins/handlers'
 import { registerPluginProtocol, registerPluginSchemePrivileges } from './plugins/protocol'
 import {
+  registerAssetProtocol,
+  registerAssetSchemePrivileges
+} from './plugins/asset-protocol'
+import { isPathWithinRoot } from './workspace/workspace-authorization'
+import {
   loadWindowState,
   resolveWindowState,
   saveWindowState,
@@ -81,6 +87,15 @@ registerPreviewSchemePrivileges()
 registerDiagramSchemePrivileges()
 // 插件静态资源协议：privileges 同样必须在 ready 之前声明
 registerPluginSchemePrivileges()
+// 插件资产协议（容器内图片/附件）：同上
+registerAssetSchemePrivileges()
+
+/**
+ * 资产 token 的签名密钥。
+ *
+ * 仅存内存：应用重启后旧 token 自然失效，不需要额外的吊销逻辑。
+ */
+const ASSET_TOKEN_SECRET = randomUUID()
 
 let mainWindow: BrowserWindow | null = null
 const pendingOpenTargets: LaunchTarget[] = []
@@ -460,6 +475,13 @@ async function bootstrap(): Promise<void> {
 
     // 注册 draw.io webapp 协议 handlers（图表编辑器用 iframe 加载它）
     registerDiagramProtocol()
+
+    // 插件资产协议：容器内图片/附件的读取（token 由 handlers 签发）
+    registerAssetProtocol({
+      secret: ASSET_TOKEN_SECRET,
+      realpath: (p) => fs.realpathSync(p),
+      isWithinRoot: (root, target) => isPathWithinRoot(root, target)
+    })
 
     // 注册同步 IPC handlers
     registerSyncHandlers(syncEngine, () => mainWindow)
