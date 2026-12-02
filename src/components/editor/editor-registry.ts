@@ -30,6 +30,11 @@ export interface EditorDefinition {
   id: string
   match: (ctx: EditorMatchContext) => boolean
   component: Component
+  /**
+   * 插件编辑器才有的字段：渲染时把 `pluginId` / `tabId` 作为 props 传下去。
+   * 内核自带编辑器不设它，`EditorPanel` 因此不会给它们塞无用的 attrs。
+   */
+  pluginId?: string
 }
 
 const editors: EditorDefinition[] = []

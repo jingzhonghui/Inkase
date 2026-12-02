@@ -102,6 +102,18 @@ const resolvedEditor = computed(() => {
 })
 
 /**
+ * 插件编辑器需要的 props。
+ *
+ * 只有注册表里带 `pluginId` 的条目才传，避免把 `plugin-id` / `tab-id` 这类
+ * 无意义的属性塞到内核组件的根元素上（单根组件会把未声明的 prop 当 attr 落到 DOM）。
+ */
+const editorProps = computed(() => {
+  const def = resolvedEditor.value
+  if (!def?.pluginId) return {}
+  return { pluginId: def.pluginId, tabId: fileStore.activeTabId ?? '' }
+})
+
+/**
  * Markdown 编辑工具栏的显示条件：有文档、不在工作台、且确实是 Markdown 文档。
  *
  * 判据是 `fileStore.isMarkdownDocument`，**不要**换成 `isEditableMarkdownFormat(format)`：
@@ -189,6 +201,7 @@ function onPreviewScroll(ratio: number): void {
       <component
         :is="resolvedEditor.component"
         v-if="resolvedEditor"
+        v-bind="editorProps"
         :key="`${resolvedEditor.id}-${fileStore.activeTabId || 'new'}`"
       />
 
