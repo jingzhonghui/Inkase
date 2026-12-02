@@ -1,26 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import {
-  IconAdjustmentsHorizontal,
-  IconKeyboard,
-  IconPalette,
-  IconPhoto,
-  IconRobot,
-  IconTypography,
-  type Icon
-} from '@tabler/icons-vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { ThemeType } from '../../stores/theme'
 import { useAppearanceStore } from '../../stores/appearance'
 import { useFileStore } from '../../stores/file'
 import { useThemeStore } from '../../stores/theme'
-import { applyOverrides, getOverrides } from '../../shortcuts/overrides'
-import AppearanceSection from './sections/AppearanceSection.vue'
-import AiSection from './sections/AiSection.vue'
-import EditorSection from './sections/EditorSection.vue'
-import FilesSection from './sections/FilesSection.vue'
-import GeneralSection from './sections/GeneralSection.vue'
-import ShortcutsSection from './sections/ShortcutsSection.vue'
+import { applyOverrides, getOverrides, type ShortcutOverrides } from '../../shortcuts/overrides'
+import { listSettingsSections } from './section-registry'
 import type { SettingsSectionId } from './types'
+import './builtin-sections'
 import './settings-controls.css'
 
 /**
@@ -55,36 +42,15 @@ const fileStore = useFileStore()
 const themeStore = useThemeStore()
 const appearanceStore = useAppearanceStore()
 
-interface SectionDef {
-  id: SettingsSectionId
-  label: string
-  icon: Icon
-  desc: string
-}
+/**
+ * 分节清单来自注册表（`builtin-sections.ts` 在模块加载时登记内核六节，插件可追加）。
+ * 注册只发生在启动期，因此这里取一次快照就够，不需要响应式重算。
+ */
+const sections = listSettingsSections()
 
-/** 分组顺序按使用频率排，不按「文件里出现的先后」 */
-const SECTIONS: readonly SectionDef[] = [
-  { id: 'appearance', label: '外观', icon: IconPalette, desc: '主题与主界面字号。' },
-  { id: 'editor', label: '编辑器', icon: IconTypography, desc: '编辑区的字号、字体与行高。' },
-  { id: 'files', label: '文件与图片', icon: IconPhoto, desc: '插入图片时的压缩策略。' },
-  {
-    id: 'ai',
-    label: 'AI 助手',
-    icon: IconRobot,
-    desc: 'Provider 连接参数。API Key 只保存在本机。'
-  },
-  { id: 'shortcuts', label: '快捷键', icon: IconKeyboard, desc: '点键位后按下新组合，Backspace 清除。' },
-  {
-    id: 'general',
-    label: '通用',
-    icon: IconAdjustmentsHorizontal,
-    desc: '标签页与窗口层面的行为。'
-  }
-]
-
-const activeSection = ref<SettingsSectionId>(props.initialSection)
+const activeSection = ref<string>(props.initialSection)
 const currentSection = computed(
-  () => SECTIONS.find((section) => section.id === activeSection.value) ?? SECTIONS[0]
+  () => sections.find((section) => section.id === activeSection.value) ?? sections[0]
 )
 
 /** 打开时记下主题，取消时用它回滚即时预览 */
@@ -136,7 +102,7 @@ async function save(): Promise<void> {
   appearanceStore.setShowEditorToolbar(draft.value.showEditorToolbar)
   applyOverrides(draft.value.overrides)
 
-  const aiSaved = await (aiSectionRef.value?.save() ?? Promise.resolve(true))
+  const aiSaved = await (sectionRefs.get('ai')?.save?.() ?? true)
   if (!aiSaved) {
     activeSection.value = 'ai'
     return
@@ -154,11 +120,100 @@ async function save(): Promise<void> {
  * 用户改了 API 地址去看了眼「外观」，回来就没了。首次进入才创建，
  * 之后用 `v-show` 保活，与工作台 `graph` / `ai` 两段同一种做法。
  */
-const aiSectionRef = ref<InstanceType<typeof AiSection> | null>(null)
-const aiMounted = ref(props.initialSection === 'ai')
+/**
+ * 分节实例引用：保存时要知道 AI 节有没有保存成功，因此按 id 存一份。
+ * 用函数 ref 而不是 `ref="aiSectionRef"`，因为分节现在是 `v-for` 动态渲染的。
+ */
+interface SectionInstance {
+  save?: () => Promise<boolean> | boolean
+}
+
+const sectionRefs = new Map<string, SectionInstance>()
+
+function onSectionRef(id: string, instance: unknown): void {
+  if (instance) sectionRefs.set(id, instance as SectionInstance)
+  else sectionRefs.delete(id)
+}
+
+/**
+ * 已经进入过的分节。`lazy` 的分节首次进入才挂载（见 `SectionDef.lazy`），
+ * 之后用 `v-show` 保活，切节不丢组件内部草稿。
+ */
+const visitedSections = reactive(new Set<string>([props.initialSection]))
 watch(activeSection, (section) => {
-  if (section === 'ai') aiMounted.value = true
+  visitedSections.add(section)
 })
+
+/**
+ * 各分节的表单绑定。
+ *
+ * 草稿状态留在本组件（「暂存 / 取消」的语义在这里），分节只负责显示与回传。
+ * 插件登记的分节不在表里，拿到空绑定——它们自己管自己的状态。
+ */
+const SECTION_PROPS: Record<string, () => Record<string, unknown>> = {
+  appearance: () => ({
+    theme: draftTheme.value,
+    'onUpdate:theme': (value: ThemeType) => {
+      draftTheme.value = value
+    },
+    uiFontSize: draft.value.uiFontSize,
+    'onUpdate:uiFontSize': (value: number) => {
+      draft.value.uiFontSize = value
+    }
+  }),
+  editor: () => ({
+    fontSize: draft.value.editorFontSize,
+    'onUpdate:fontSize': (value: number) => {
+      draft.value.editorFontSize = value
+    },
+    family: draft.value.editorFontFamily,
+    'onUpdate:family': (value: string) => {
+      draft.value.editorFontFamily = value
+    },
+    monoFamily: draft.value.editorMonoFontFamily,
+    'onUpdate:monoFamily': (value: string) => {
+      draft.value.editorMonoFontFamily = value
+    },
+    lineHeight: draft.value.editorLineHeight,
+    'onUpdate:lineHeight': (value: number) => {
+      draft.value.editorLineHeight = value
+    },
+    toolbarVisible: draft.value.showEditorToolbar,
+    'onUpdate:toolbarVisible': (value: boolean) => {
+      draft.value.showEditorToolbar = value
+    }
+  }),
+  files: () => ({
+    compressEnabled: draft.value.compressEnabled,
+    'onUpdate:compressEnabled': (value: boolean) => {
+      draft.value.compressEnabled = value
+    },
+    compressQuality: draft.value.compressQuality,
+    'onUpdate:compressQuality': (value: number) => {
+      draft.value.compressQuality = value
+    }
+  }),
+  ai: () => ({
+    onReadiness: onAiReadiness,
+    onSubmit: save
+  }),
+  shortcuts: () => ({
+    overrides: draft.value.overrides,
+    'onUpdate:overrides': (value: ShortcutOverrides) => {
+      draft.value.overrides = value
+    }
+  }),
+  general: () => ({
+    maxTabs: draft.value.maxTabs,
+    'onUpdate:maxTabs': (value: number) => {
+      draft.value.maxTabs = value
+    }
+  })
+}
+
+function sectionProps(id: string): Record<string, unknown> {
+  return SECTION_PROPS[id]?.() ?? {}
+}
 
 /**
  * AI 配置的就绪状态要往外传。
@@ -182,7 +237,7 @@ const railRef = ref<HTMLElement | null>(null)
 
 function focusActiveTab(): void {
   const tabs = railRef.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-  const index = SECTIONS.findIndex((section) => section.id === activeSection.value)
+  const index = sections.findIndex((section) => section.id === activeSection.value)
   tabs?.[index]?.focus()
 }
 
@@ -191,14 +246,14 @@ function onRailKeydown(event: KeyboardEvent): void {
   if (!handled.includes(event.key)) return
   event.preventDefault()
 
-  const index = SECTIONS.findIndex((section) => section.id === activeSection.value)
+  const index = sections.findIndex((section) => section.id === activeSection.value)
   let next = index
-  if (event.key === 'ArrowDown') next = (index + 1) % SECTIONS.length
-  else if (event.key === 'ArrowUp') next = (index - 1 + SECTIONS.length) % SECTIONS.length
+  if (event.key === 'ArrowDown') next = (index + 1) % sections.length
+  else if (event.key === 'ArrowUp') next = (index - 1 + sections.length) % sections.length
   else if (event.key === 'Home') next = 0
-  else next = SECTIONS.length - 1
+  else next = sections.length - 1
 
-  activeSection.value = SECTIONS[next].id
+  activeSection.value = sections[next].id
   void nextTick(focusActiveTab)
 }
 
@@ -238,7 +293,7 @@ onUnmounted(() => {
         @keydown="onRailKeydown"
       >
         <button
-          v-for="section in SECTIONS"
+          v-for="section in sections"
           :key="section.id"
           type="button"
           role="tab"
@@ -271,40 +326,28 @@ onUnmounted(() => {
           class="settings-main__body"
           role="tabpanel"
         >
-          <AppearanceSection
-            v-if="activeSection === 'appearance'"
-            v-model:theme="draftTheme"
-            v-model:ui-font-size="draft.uiFontSize"
-          />
-          <EditorSection
-            v-else-if="activeSection === 'editor'"
-            v-model:font-size="draft.editorFontSize"
-            v-model:family="draft.editorFontFamily"
-            v-model:mono-family="draft.editorMonoFontFamily"
-            v-model:line-height="draft.editorLineHeight"
-            v-model:toolbar-visible="draft.showEditorToolbar"
-          />
-          <ShortcutsSection
-            v-else-if="activeSection === 'shortcuts'"
-            v-model:overrides="draft.overrides"
-          />
-          <FilesSection
-            v-else-if="activeSection === 'files'"
-            v-model:compress-enabled="draft.compressEnabled"
-            v-model:compress-quality="draft.compressQuality"
-          />
-          <GeneralSection
-            v-else-if="activeSection === 'general'"
-            v-model:max-tabs="draft.maxTabs"
-          />
-          <!-- AI 节首次进入才创建，之后保活：切节不丢已填的表单 -->
-          <AiSection
-            v-if="aiMounted"
-            v-show="activeSection === 'ai'"
-            ref="aiSectionRef"
-            @readiness="onAiReadiness"
-            @submit="save"
-          />
+          <!-- 分节由注册表驱动：内核六节与插件登记的节走同一条路径。
+               `lazy` 的分节首次进入才挂载，之后 v-show 保活（见 SectionDef.lazy）；
+               其余分节只在激活时挂载——不要给它们也套 v-show，多根节点的组件
+               挂运行时指令会报警告。 -->
+          <template
+            v-for="section in sections"
+            :key="section.id"
+          >
+            <component
+              :is="section.component"
+              v-if="section.lazy && visitedSections.has(section.id)"
+              v-show="activeSection === section.id"
+              :ref="(instance: unknown) => onSectionRef(section.id, instance)"
+              v-bind="sectionProps(section.id)"
+            />
+            <component
+              :is="section.component"
+              v-else-if="!section.lazy && activeSection === section.id"
+              :ref="(instance: unknown) => onSectionRef(section.id, instance)"
+              v-bind="sectionProps(section.id)"
+            />
+          </template>
         </div>
 
         <footer class="settings-foot">
