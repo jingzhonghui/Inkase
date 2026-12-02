@@ -113,8 +113,9 @@ async function sendDocumentOpen(): Promise<void> {
   if (!host) return
   const tab = fileStore.activeTab
   if (!tab?.fileInfo) return
-  // 目录解析是异步的：先进入加载态，插件随后发 outline.set
-  outlineStore.setLoading('pdf')
+  // 目录解析是异步的：先进入加载态，插件随后发 outline.set。
+  // 只有 PDF 才有目录；其它插件（drawio）不该把共享的 outline store 置成加载中。
+  if (tab.fileInfo.format === 'pdf') outlineStore.setLoading('pdf')
   await host.openDocument({
     tabId: props.tabId,
     fileName: tab.fileInfo.name,
