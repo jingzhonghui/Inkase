@@ -36,6 +36,19 @@ function describe(plugin: DiscoveredPlugin): {
   return { viewLabels, formats }
 }
 
+/**
+ * 只保留「已启用」的插件。
+ *
+ * 渲染层的编辑器注册表吃这份数据——**不能把停用的插件也登记进去**，否则
+ * 「在设置里关掉 PDF 插件」之后打开 `.pdf` 仍然由它渲染，开关等于没生效。
+ */
+export function selectEnabledPlugins(
+  plugins: DiscoveredPlugin[],
+  state: PluginStateFile
+): DiscoveredPlugin[] {
+  return plugins.filter((plugin) => isPluginEnabled(state, plugin.manifest.id))
+}
+
 export function toPluginListItems(
   plugins: DiscoveredPlugin[],
   errors: DiscoveryError[],

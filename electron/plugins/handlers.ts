@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS } from '../ipc/channels'
 import type { PluginPolicy } from '../../shared/plugins/manifest'
 import { discoverPlugins, type DiscoveredPlugin, type DiscoveryResult } from './discovery'
-import { toPluginListItems, type PluginListItem } from './items'
+import { toPluginListItems, selectEnabledPlugins, type PluginListItem } from './items'
 import {
   isPluginEnabled,
   readPluginState,
@@ -105,7 +105,9 @@ export async function scanPlugins(): Promise<ScanOutcome | null> {
     pluginIndex.clear()
     for (const plugin of result.plugins) pluginIndex.set(plugin.manifest.id, plugin)
     const items = toPluginListItems(result.plugins, result.errors, readPluginState(stateFilePath()))
-    return { result, items, plugins: result.plugins }
+    // 注册表只吃启用的插件：停用的仍要出现在 items 里（用户得能把它再打开）
+    const enabled = selectEnabledPlugins(result.plugins, readPluginState(stateFilePath()))
+    return { result, items, plugins: enabled }
   } catch {
     return null
   }
@@ -143,7 +145,8 @@ function writeEnabled(pluginId: string, enabled: boolean): PluginScanResult {
   const plugins = [...pluginIndex.values()]
   return {
     items: toPluginListItems(plugins, [], state),
-    plugins
+    // 开关同样影响注册表：停用的插件必须立刻从编辑器注册表里撤掉
+    plugins: selectEnabledPlugins(plugins, state)
   }
 }
 

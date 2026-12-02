@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toPluginListItems } from '../items'
+import { selectEnabledPlugins, toPluginListItems } from '../items'
 import type { DiscoveredPlugin } from '../discovery'
 import type { PluginStateFile } from '../state-store'
 
@@ -82,5 +82,18 @@ describe('toPluginListItems', () => {
     expect(toPluginListItems([plugin('acme.pdf')], [], emptyState)[0]?.capabilities).toEqual([
       'document:read'
     ])
+  })
+})
+
+describe('selectEnabledPlugins', () => {
+  it('停用的插件不进注册表（否则开关等于没生效）', () => {
+    const state: PluginStateFile = {
+      version: 1,
+      plugins: { 'acme.pdf': { enabled: false, grants: {} } }
+    }
+    expect(selectEnabledPlugins([plugin('acme.pdf'), plugin('acme.x')], state)).toHaveLength(1)
+    expect(selectEnabledPlugins([plugin('acme.pdf'), plugin('acme.x')], state)[0]?.manifest.id).toBe(
+      'acme.x'
+    )
   })
 })
