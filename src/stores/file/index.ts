@@ -1,4 +1,4 @@
-﻿import { computed, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { isEditableTextFormat, isDiagramFormat, isMindMapFormat } from '../../types/mdx'
 import { createEmptyMindMap, MINDMAP_EXTENSION } from '../../types/mindmap'
