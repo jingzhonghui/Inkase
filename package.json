@@ -29,7 +29,8 @@
     "build:mac:ci": "pnpm run prepare:rg:mac && pnpm run build && electron-builder --mac --publish never",
     "build:linux": "pnpm run prepare:rg:linux && pnpm run build && electron-builder --linux",
     "build:linux:ci": "pnpm run prepare:rg:linux && pnpm run build && electron-builder --linux --publish never",
-    "test": "vitest"
+    "test": "vitest",
+    "smoke:plugin": "node scripts/smoke-plugin.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "3.0.144",
