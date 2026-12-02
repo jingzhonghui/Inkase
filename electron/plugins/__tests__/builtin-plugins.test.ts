@@ -98,3 +98,59 @@ describe('内置 PDF 插件', () => {
     expect(js).toContain("handle('document.fitWidth'")
   })
 })
+
+describe('内置 drawio 插件', () => {
+  const DRAWIO_DIR = join(ROOT, 'resources', 'plugins', 'inkase.drawio')
+
+  function drawioRead(rel: string): string {
+    return readFileSync(join(DRAWIO_DIR, rel), 'utf-8')
+  }
+
+  it('清单通过校验：双向读写能力 + 同源子 iframe 策略', () => {
+    const result = parseManifest(drawioRead('plugin.json'), {
+      dirName: 'inkase.drawio',
+      inkaseVersion: APP_VERSION,
+      existsMain: (rel) => existsSync(join(DRAWIO_DIR, rel))
+    })
+    expect(result).toMatchObject({ ok: true })
+    if (!result.ok) return
+    expect(result.manifest.capabilities).toEqual(
+      expect.arrayContaining([
+        'document:read',
+        'document:write',
+        'state',
+        'ui:status',
+        'export:write'
+      ])
+    )
+    expect(result.manifest.policy).toMatchObject({
+      connectSelf: true,
+      wasm: true,
+      frameSelf: true
+    })
+    expect(result.manifest.contributes.customEditors?.[0]?.selector).toEqual([
+      { filenamePattern: '*.drawio' }
+    ])
+  })
+
+  it('包装页只放容器与入口脚本，画布是同源子 iframe', () => {
+    const html = drawioRead('index.html')
+    expect(html).toContain('id="canvas"')
+    expect(html).toContain('sandbox="allow-scripts allow-same-origin"')
+    expect(html).toContain('./src/main.js')
+    // 桥脚本由宿主注入，插件自己不该再引一份
+    expect(html).not.toContain('__inkase-bridge__')
+  })
+
+  it('桥接把 autosave 翻成 document.write，并提供冲刷/状态/导出', () => {
+    const js = drawioRead('src/main.js')
+    expect(js).toContain('inkase-plugin://inkase.drawio/webapp/index.html')
+    expect(js).toContain("request('document.write'")
+    expect(js).toContain("handle('document.flush'")
+    expect(js).toContain("request('status.set'")
+    expect(js).toContain("request('export.image'")
+    // 冲突不覆盖：必须识别 E_CONFLICT 并重新读取
+    expect(js).toContain('E_CONFLICT')
+    expect(js).toContain("request('document.read'")
+  })
+})

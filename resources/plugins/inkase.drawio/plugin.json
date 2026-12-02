@@ -1,0 +1,28 @@
+{
+  "id": "inkase.drawio",
+  "name": "图表（draw.io）",
+  "version": "1.0.0",
+  "publisher": "inkase",
+  "description": "在 iframe 内用自托管 draw.io 编辑 .drawio 图表。",
+  "engines": { "inkase": ">=0.4.0" },
+  "main": "index.html",
+  "activationEvents": ["onDocument:*.drawio"],
+  "capabilities": [
+    "document:read",
+    "document:write",
+    "state",
+    "ui:status",
+    "export:write"
+  ],
+  "policy": { "connectSelf": true, "wasm": true, "frameSelf": true },
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "inkase.drawio.editor",
+        "viewLabel": "图表",
+        "selector": [{ "filenamePattern": "*.drawio" }],
+        "priority": "default"
+      }
+    ]
+  }
+}
