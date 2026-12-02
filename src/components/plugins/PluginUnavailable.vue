@@ -67,9 +67,18 @@ function openSettings(): void {
 <template>
   <div class="plugin-unavailable">
     <div class="plugin-unavailable__card">
-      <h2 class="plugin-unavailable__title">{{ title }}</h2>
-      <p class="plugin-unavailable__detail">{{ detail }}</p>
-      <p v-if="failed" class="plugin-unavailable__error">启用失败，请到插件设置里检查。</p>
+      <h2 class="plugin-unavailable__title">
+        {{ title }}
+      </h2>
+      <p class="plugin-unavailable__detail">
+        {{ detail }}
+      </p>
+      <p
+        v-if="failed"
+        class="plugin-unavailable__error"
+      >
+        启用失败，请到插件设置里检查。
+      </p>
 
       <div class="plugin-unavailable__actions">
         <button
@@ -82,7 +91,12 @@ function openSettings(): void {
         >
           {{ busy ? '启用中…' : '启用并打开' }}
         </button>
-        <button type="button" data-action="settings" class="plugin-unavailable__secondary" @click="openSettings">
+        <button
+          type="button"
+          data-action="settings"
+          class="plugin-unavailable__secondary"
+          @click="openSettings"
+        >
           打开插件设置
         </button>
       </div>

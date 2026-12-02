@@ -184,11 +184,21 @@ defineExpose({ state, errorText, channel: () => channel })
       :src="src"
       :sandbox="SANDBOX"
       @load="onLoad"
-    ></iframe>
-    <div v-if="state === 'loading'" class="plugin-editor-host__hint">插件启动中…</div>
-    <div v-else-if="state === 'error'" class="plugin-editor-host__error">
+    />
+    <div
+      v-if="state === 'loading'"
+      class="plugin-editor-host__hint"
+    >
+      插件启动中…
+    </div>
+    <div
+      v-else-if="state === 'error'"
+      class="plugin-editor-host__error"
+    >
       <p>插件启动失败（{{ pluginId }}）</p>
-      <p class="plugin-editor-host__reason">{{ errorText }}</p>
+      <p class="plugin-editor-host__reason">
+        {{ errorText }}
+      </p>
     </div>
   </div>
 </template>

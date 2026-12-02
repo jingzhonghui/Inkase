@@ -52,14 +52,30 @@ onMounted(() => {
       </p>
     </header>
 
-    <p v-if="hasUnverified" class="plugins-section__warning">
+    <p
+      v-if="hasUnverified"
+      class="plugins-section__warning"
+    >
       本地插件未经过审核，请确认来源可信再启用。
     </p>
-    <p v-if="store.error" class="plugins-section__error">{{ store.error }}</p>
+    <p
+      v-if="store.error"
+      class="plugins-section__error"
+    >
+      {{ store.error }}
+    </p>
 
-    <p v-if="store.loading && isEmpty" class="plugins-section__empty">正在加载插件列表…</p>
+    <p
+      v-if="store.loading && isEmpty"
+      class="plugins-section__empty"
+    >
+      正在加载插件列表…
+    </p>
 
-    <ul v-else class="plugins-section__list">
+    <ul
+      v-else
+      class="plugins-section__list"
+    >
       <li
         v-for="item in store.items"
         :key="item.id"
@@ -73,8 +89,14 @@ onMounted(() => {
           <div class="plugin-row__title">
             <span class="plugin-row__name">{{ item.name }}</span>
             <span class="plugin-row__version">{{ item.version }}</span>
-            <span v-if="item.builtin" class="plugin-row__badge">内置</span>
-            <span v-else class="plugin-row__badge plugin-row__badge--local">本地</span>
+            <span
+              v-if="item.builtin"
+              class="plugin-row__badge"
+            >内置</span>
+            <span
+              v-else
+              class="plugin-row__badge plugin-row__badge--local"
+            >本地</span>
           </div>
 
           <div class="plugin-row__meta">
@@ -83,12 +105,18 @@ onMounted(() => {
             <span v-if="item.viewLabels.length > 0">视图：{{ item.viewLabels.join('、') }}</span>
           </div>
 
-          <p v-if="item.status === 'error' && item.error" class="plugin-row__error">
+          <p
+            v-if="item.status === 'error' && item.error"
+            class="plugin-row__error"
+          >
             <span class="plugin-row__code">{{ item.error.code }}</span>
             {{ item.error.message }}
           </p>
 
-          <p v-if="item.capabilities.length > 0" class="plugin-row__caps">
+          <p
+            v-if="item.capabilities.length > 0"
+            class="plugin-row__caps"
+          >
             可访问：{{ item.capabilities.map(capabilityLabel).join('、') }}
           </p>
         </div>
@@ -118,7 +146,10 @@ onMounted(() => {
       </li>
     </ul>
 
-    <div v-if="isEmpty" class="plugins-section__empty">
+    <div
+      v-if="isEmpty"
+      class="plugins-section__empty"
+    >
       <p>未发现插件。</p>
       <p>
         想自己写一个？插件是一个包含 <code>plugin.json</code> 与 <code>index.html</code>
