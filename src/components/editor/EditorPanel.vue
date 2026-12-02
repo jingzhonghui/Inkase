@@ -13,24 +13,11 @@ import SourceEditor from './SourceEditor.vue'
 import IrEditor from './IrEditor.vue'
 import PreviewPanel from './PreviewPanel.vue'
 import MarkdownToolbar from './MarkdownToolbar.vue'
-import ImageViewer from './ImageViewer.vue'
-import PdfViewer from './PdfViewer.vue'
 import HtmlPreview from './HtmlPreview.vue'
 import TabBar from './TabBar.vue'
+import { resolveEditor, editorRegistryRevision } from './editor-registry'
 import { Splitpanes, Pane } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
-
-/**
- * 思维导图编辑器按需加载：
- * 渲染核心约 120KB，没必要进入首屏包。
- */
-const MindMapEditor = defineAsyncComponent(() => import('./MindMapEditor.vue'))
-
-/**
- * 图表编辑器同样按需加载：它本体只有一个 iframe，
- * 但配套的桥接/图标/工具栏没必要进首屏。
- */
-const DiagramEditor = defineAsyncComponent(() => import('./DiagramEditor.vue'))
 
 /**
  * 知识图谱同样按需加载：索引之外的仿真、绘制、问题清单只在打开图谱时才需要，
@@ -93,13 +80,26 @@ watch(
 const showPreview = computed(() => fileStore.effectiveEditorMode === 'split')
 const isIrMode = computed(() => fileStore.effectiveEditorMode === 'ir')
 const hasOpenFile = computed(() => fileStore.tabs.length > 0 && fileStore.activeTabId !== null)
-const isImageTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'image')
-const isPdfTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'pdf')
-const isMindMapTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'mindmap')
-const isDiagramTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'diagram')
 const isPlainTextTab = computed(() => fileStore.effectiveEditorMode === 'plain')
 const isHtmlTab = computed(() => fileStore.isHtmlFile)
 const isHtmlPreviewOn = computed(() => isHtmlTab.value && fileStore.htmlPreviewActive)
+
+/**
+ * 当前标签该由哪个「格式编辑器」渲染。
+ *
+ * 图片 / PDF / 思维导图 / 图表都由注册表决定（插件可以覆盖），内核不再逐个写 `v-if`。
+ * 返回 `null` 时落到下面的纯文本 / 即时渲染 / 分屏三支——那是内核的文本编辑能力，
+ * 不属于任何格式。
+ */
+const resolvedEditor = computed(() => {
+  // 先读版本号建立响应式依赖：插件可能在 EditorPanel 挂载后才登记编辑器
+  void editorRegistryRevision()
+  return resolveEditor({
+    format: fileStore.activeTab?.fileInfo?.format ?? 'text',
+    fileName: fileStore.activeTab?.fileInfo?.name ?? '',
+    readOnly: false
+  })
+})
 
 /**
  * Markdown 编辑工具栏的显示条件：有文档、不在工作台、且确实是 Markdown 文档。
@@ -185,30 +185,16 @@ function onPreviewScroll(ratio: number): void {
         />
       </button>
 
-      <!-- 图片文件：只读查看 -->
-      <ImageViewer
-        v-if="isImageTab"
-        :key="fileStore.activeTabId || 'image-viewer'"
+      <!-- 格式编辑器：按 format 从注册表解析（图片 / PDF / 思维导图 / 图表，插件亦可登记） -->
+      <component
+        :is="resolvedEditor.component"
+        v-if="resolvedEditor"
+        :key="`${resolvedEditor.id}-${fileStore.activeTabId || 'new'}`"
       />
 
-      <!-- 思维导图：独立编辑器（不走 Markdown 的源码/即时渲染/分屏体系） -->
-      <MindMapEditor
-        v-else-if="isMindMapTab"
-        :key="fileStore.activeTabId || 'mindmap-editor'"
-      />
-
-      <!-- 图表（.drawio）：iframe 套自托管 draw.io，走 embed 协议 -->
-      <DiagramEditor
-        v-else-if="isDiagramTab"
-        :key="fileStore.activeTabId || 'diagram-editor'"
-      />
-
-      <!-- PDF 文件：只读查看 -->
-      <PdfViewer
-        v-else-if="isPdfTab"
-        :key="fileStore.activeTabId || 'pdf-viewer'"
-      />
-      <!-- HTML 文件预览态：浏览器式渲染（右上角按钮切换源码/预览） -->
+      <!-- HTML 文件预览态：浏览器式渲染（右上角按钮切换源码/预览）。
+           留在内核而非注册表：`.html` 的 format 与普通文本同为 markdown，
+           注册表无法把它与 `.md` 区分开，这是文本编辑器的一种预览态。 -->
       <HtmlPreview
         v-else-if="isHtmlPreviewOn"
         :key="`html-preview-${fileStore.activeTabId || 'html'}`"

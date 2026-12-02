@@ -22,6 +22,7 @@ import { useWorkspaceStore } from '../../stores/workspace'
 import { buildBarItems } from '../../utils/tab-order'
 import { useSyncStore } from '../../stores/sync'
 import { detectPlatform } from '../../shortcuts/binding'
+import { runCommandById, hasCommandHandler } from '../../shortcuts/handlers'
 import { isForwardedCommand, pushShortcutsToMain } from '../../shortcuts/main-sync'
 import { matchCommand } from '../../shortcuts/match'
 import {
@@ -1030,8 +1031,25 @@ function isAnyDialogOpen(): boolean {
  *
  * 派发只负责「命令 → 动作」的映射，键位判断全在注册表与 `matchCommand` 里。
  * 这样将来加录制界面时，改的是绑定数据，不是这张表。
+ *
+ * 先问命令处理器注册表（插件可接管），没人认领才走下面的内建分支。
  */
-function runCommand(id: CommandId): void {
+async function runCommand(id: CommandId): Promise<void> {
+  // 同步快路径：没人认领就不 await，保证内建命令的执行时机与改造前一致
+  if (hasCommandHandler(id) && (await runCommandById(id, {}))) return
+
+  try {
+    runBuiltinCommand(id)
+  } catch (error) {
+    // 派发器在 keydown 回调里被 `void runCommand(...)` 调用：内建分支里若有同步
+    // 异常（store 内部抛错等），不接住就会变成 unhandled rejection，日志位置也
+    // 从「按键处」漂到「Promise 处」。这里收口，保持改造前「错误就地可见」的观感。
+    console.error(`[commands] 内建命令执行失败：${id}`, error)
+  }
+}
+
+/** 内建命令的映射表；没人注册的命令最终落到这里 */
+function runBuiltinCommand(id: CommandId): void {
   switch (id) {
     case 'file.new':
       void newFile()
@@ -1102,7 +1120,7 @@ function handleKeydown(event: KeyboardEvent): void {
   if (!command) return
 
   event.preventDefault()
-  runCommand(command.id)
+  void runCommand(command.id)
 }
 
 let removeMaximizedListener: (() => void) | null = null
@@ -1142,7 +1160,7 @@ onMounted(async () => {
   // 只判 electronAPI 是否存在会让这里直接抛 TypeError。
   removeShortcutListener =
     window.electronAPI?.onAppShortcut?.((commandId) => {
-      if (isForwardedCommand(commandId)) runCommand(commandId)
+      if (isForwardedCommand(commandId)) void runCommand(commandId)
     }) ?? null
 })
 

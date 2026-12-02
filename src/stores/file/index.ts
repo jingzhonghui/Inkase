@@ -7,7 +7,7 @@ import {
   createEmptyDiagramXml,
   countDiagramCells
 } from '../../../shared/diagram/document'
-import { flushDiagramEdits } from '../../utils/diagram/flush'
+import { flushDocumentEdits } from '../../utils/documents/flush'
 import { markdownToMindMapJson } from '../../../shared/mindmap/markdown'
 import { extractMindMapOutline } from '../../../shared/mindmap/outline'
 import { parseMindMap, countMindMapText, serializeMindMap } from '../../utils/mindmap/schema'
@@ -781,7 +781,7 @@ export const useFileStore = defineStore('file', () => {
 
       // 图表改动经 autosave 异步回传，写盘前先让编辑器把最新模型同步进来
       if (tab.fileInfo?.format === 'diagram') {
-        await flushDiagramEdits(tab.id)
+        await flushDocumentEdits(tab.id)
       }
 
       const savedContent = tab.content
@@ -848,7 +848,7 @@ export const useFileStore = defineStore('file', () => {
       }
 
       if (tab.fileInfo?.format === 'diagram') {
-        await flushDiagramEdits(tab.id)
+        await flushDocumentEdits(tab.id)
       }
 
       const savedContent = tab.content
