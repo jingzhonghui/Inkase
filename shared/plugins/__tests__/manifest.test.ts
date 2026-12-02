@@ -130,4 +130,9 @@ describe('parseManifest', () => {
       code: 'E_ENGINE_INCOMPATIBLE'
     })
   })
+
+  it('capabilities 允许空数组（「必填」指字段存在，不是至少一项）', () => {
+    // 一个只做渲染、不碰宿主能力的编辑器插件是合法的：它连 document:read 都不需要
+    expect(parseManifest({ ...base, capabilities: [] }, opts).ok).toBe(true)
+  })
 })

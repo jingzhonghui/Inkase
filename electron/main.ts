@@ -54,6 +54,7 @@ import { createWorkspaceWatcher } from './sync/watcher'
 import { registerSyncHandlers } from './ipc/sync-handlers'
 import { registerExternalWatchHandlers } from './ipc/watch-handlers'
 import { registerGraphHandlers } from './graph/handlers'
+import { registerPluginHandlers } from './plugins/handlers'
 import {
   loadWindowState,
   resolveWindowState,
@@ -463,6 +464,9 @@ async function bootstrap(): Promise<void> {
 
     // 注册知识图谱 handlers
     registerGraphHandlers()
+
+    // 注册插件发现 handlers（内置 + 用户插件目录）
+    registerPluginHandlers()
 
     createWindow()
 

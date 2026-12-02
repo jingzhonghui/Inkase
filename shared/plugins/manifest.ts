@@ -242,7 +242,7 @@ export function parseManifest(raw: unknown, opts: ParseManifestOptions): Manifes
   }
 
   const capabilities = data.capabilities
-  if (!isStringArray(capabilities) || capabilities.length === 0) {
+  if (!isStringArray(capabilities)) {
     return fail('E_CAPABILITY_UNKNOWN', '插件清单缺少 capabilities 数组')
   }
   for (const capability of capabilities) {

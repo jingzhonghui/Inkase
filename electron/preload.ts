@@ -24,6 +24,7 @@ import type {
 } from './sync/types'
 import type { XmindImportWarnings } from '../shared/mindmap/xmind'
 import type { FileLinkRecord, GraphPayload } from '../shared/graph/types'
+import type { DiscoveryResult as PluginDiscoveryResult } from './plugins/discovery'
 
 export type { UpdateInfoPayload, UpdateProgressPayload }
 
@@ -482,6 +483,10 @@ export interface ElectronAPI {
     error?: string
   }>
 
+  // 插件
+  /** 扫描内置与用户插件目录；坏掉的插件进 errors，不阻断列表 */
+  listPlugins: () => Promise<{ success: boolean; data?: PluginDiscoveryResult; error?: string }>
+
   // 自动更新
   checkForUpdates: () => Promise<{ success: boolean; error?: string }>
   downloadUpdate: () => Promise<{ success: boolean; error?: string }>
@@ -745,6 +750,9 @@ const api: ElectronAPI = {
   refreshGraphFile: (root, relativePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.GRAPH.REFRESH_FILE, root, relativePath),
   createGraphLink: (input) => ipcRenderer.invoke(IPC_CHANNELS.GRAPH.CREATE_LINK, input),
+
+  // 插件
+  listPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.LIST),
 
   // 自动更新
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CHECK),

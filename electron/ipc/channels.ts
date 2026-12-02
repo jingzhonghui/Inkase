@@ -204,5 +204,9 @@ export const IPC_CHANNELS = {
       AUTHORIZE: 'ai:workspace:authorize'
     },
     EVENT: 'ai:run:event'
+  },
+  PLUGIN: {
+    /** invoke() → { plugins, errors }；每次调用都重新扫描，插件装完不必重启 */
+    LIST: 'plugin:list'
   }
 } as const
