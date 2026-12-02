@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>PDF 阅读器</title>
+    <style>
+      /* 插件自己的样式：宿主 CSP 放行 style-src 'self' 'unsafe-inline' */
+      :root {
+        color-scheme: light dark;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: auto;
+        background: var(--plugin-bg, #f5f5f5);
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      #app {
+        display: flex;
+        flex-direction: column;
+        min-height: 100%;
+      }
+      #toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: center;
+        padding: 6px 10px;
+        background: rgba(255, 255, 255, 0.92);
+        border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+        font-size: 13px;
+      }
+      #toolbar button {
+        min-width: 28px;
+        padding: 2px 8px;
+        border: 1px solid rgba(0, 0, 0, 0.15);
+        border-radius: 4px;
+        background: transparent;
+        cursor: pointer;
+        font: inherit;
+      }
+      #toolbar button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      #page-info {
+        min-width: 84px;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+      #viewport {
+        flex: 1;
+        display: flex;
+        justify-content: center;
+        padding: 12px;
+      }
+      canvas {
+        max-width: 100%;
+        height: auto;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+        background: #fff;
+      }
+      #status {
+        padding: 24px;
+        text-align: center;
+        color: #888;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="toolbar" hidden>
+        <button id="prev" type="button" title="上一页">‹</button>
+        <span id="page-info">– / –</span>
+        <button id="next" type="button" title="下一页">›</button>
+        <button id="zoom-out" type="button" title="缩小">−</button>
+        <button id="zoom-in" type="button" title="放大">+</button>
+      </div>
+      <div id="viewport">
+        <canvas id="canvas"></canvas>
+      </div>
+      <p id="status">正在加载 PDF…</p>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
