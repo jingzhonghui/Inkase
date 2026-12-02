@@ -77,18 +77,31 @@ export function listFormats(): FormatDefinition[] {
   return [...new Set(registry.values())]
 }
 
-/** 清空注册表。测试用；应用启动时需再调 `registerBuiltinFormats()` */
+/** 清空注册表。测试用；应用启动时需再调 `registerBuiltinFormats()`。
+ *
+ * 刻意**不重新播种**内置格式：本表的单元用例依赖「注册表从空开始」来断言覆盖关系。
+ * 播种由 `registerBuiltinFormats()` 单独负责，调用点只有 `src/main.ts` 一处。 */
 export function resetFormatRegistry(): void {
   registry.clear()
 }
 
-/** 内核自带的七种格式定义 */
+/**
+ * 内核自带的七种格式定义。
+ *
+ * **扩展名清单必须与主进程当前的判定逐项一致**（`electron/ipc/mdx-handlers.ts` 的
+ * `IMAGE_MIME_TYPES` 与「其余一律按文本」的兜底），否则一旦把 `resolveFormat` 接进
+ * 打开逻辑，就会静默改变行为——多一个 `avif` 就可能让原本按文本打开的图片变成
+ * 图片查看器，多一个 `mdown` 就会让「格式说 Markdown、编辑模式说纯文本」。
+ *
+ * 目前这张表**尚未接线**：打开文件仍由主进程按上面的规则判定，这里只是为批次 B
+ * 的插件格式匹配准备单一来源。接线时请让主进程改读这张表，而不是反过来再加一份。
+ */
 export const BUILTIN_FORMATS: readonly FormatDefinition[] = [
   { format: 'mdx', extensions: ['mdx'], label: 'Markdown 文档', builtin: true },
-  { format: 'markdown', extensions: ['md', 'markdown', 'mdown', 'mkd'], label: 'Markdown', builtin: true },
+  { format: 'markdown', extensions: ['md', 'markdown'], label: 'Markdown', builtin: true },
   {
     format: 'image',
-    extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif'],
+    extensions: ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico'],
     label: '图片',
     builtin: true
   },
