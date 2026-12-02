@@ -28,6 +28,13 @@ export interface OutlineItem {
   page: number | null
 }
 
+/** 插件上报的状态项；宿主只当作数据渲染 */
+export interface PluginStatusItem {
+  id: string
+  label: string
+  value: string | number
+}
+
 export interface CreatePluginHostOptions {
   channel: PluginChannel
   pluginId: string
@@ -44,6 +51,10 @@ export interface CreatePluginHostOptions {
   onOutlineActive?: (page: number) => void
   /** 插件报告缩放倍率，宿主据此更新状态栏读数 */
   onZoom?: (scale: number) => void
+  /** 插件上报状态栏指标（drawio 的图元数） */
+  onStatus?: (items: PluginStatusItem[]) => void
+  /** 插件请求导出图片（data URL → 宿主落盘） */
+  exportImage?: (input: { dataUrl: string; format: 'png' | 'svg' }) => Promise<unknown>
 }
 
 export interface PluginHost {
@@ -55,6 +66,8 @@ export interface PluginHost {
   setZoom(scale: number): Promise<void>
   /** 宿主 → 插件：适应宽度（状态栏「适应宽度」） */
   fitWidth(): Promise<void>
+  /** 宿主 → 插件：保存前把去抖窗口里的最后改动冲刷进 store */
+  flush(): Promise<void>
   /** 宿主 → 插件：关闭文档 */
   closeDocument(): Promise<void>
   dispose(): void
@@ -222,6 +235,38 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     return undefined
   })
 
+  handle('status.set', (params) => {
+    resolveTabId(params, opts.tabId)
+    const raw = Array.isArray(params.items) ? params.items : []
+    const items: PluginStatusItem[] = []
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') continue
+      const item = entry as Record<string, unknown>
+      if (typeof item.id !== 'string' || item.id.length === 0) continue
+      if (typeof item.label !== 'string' || item.label.length === 0) continue
+      const value =
+        typeof item.value === 'string' || typeof item.value === 'number' ? item.value : null
+      if (value === null) continue
+      items.push({ id: item.id, label: item.label, value })
+    }
+    opts.onStatus?.(items)
+    return undefined
+  })
+
+  handle('export.image', async (params) => {
+    resolveTabId(params, opts.tabId)
+    const dataUrl = typeof params.dataUrl === 'string' ? params.dataUrl : ''
+    const format = params.format === 'png' || params.format === 'svg' ? params.format : null
+    if (!dataUrl.startsWith('data:image/') || !format) {
+      throw { code: 'E_BAD_REQUEST', message: '导出参数无效' }
+    }
+    if (!opts.exportImage) {
+      throw { code: 'E_NOT_IMPLEMENTED', message: '宿主未实现图片导出' }
+    }
+    await opts.exportImage({ dataUrl, format })
+    return undefined
+  })
+
   handle('log', ({ level, message }) => {
     const prefix = `[plugin:${opts.pluginId}]`
     if (level === 'error') console.error(prefix, message)
@@ -232,7 +277,8 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
 
   return {
     async openDocument(payload) {
-      await opts.channel.invoke('document.open', payload)
+      // draw.io 首开要把 9.2MB webapp 解析完才发 init，比默认 10s 宽一些
+      await opts.channel.invoke('document.open', payload, 30_000)
     },
     async gotoPage(page) {
       await opts.channel.invoke('document.gotoPage', { page })
@@ -242,6 +288,9 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     },
     async fitWidth() {
       await opts.channel.invoke('document.fitWidth', {})
+    },
+    async flush() {
+      await opts.channel.invoke('document.flush', {}, 30_000)
     },
     async closeDocument() {
       await opts.channel.invoke('document.close', { tabId: opts.tabId })

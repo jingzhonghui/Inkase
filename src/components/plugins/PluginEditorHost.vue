@@ -24,6 +24,7 @@ import { createDocumentBroker } from '../../plugins/document-broker'
 import { useFileStore } from '../../stores/file'
 import { useOutlineStore } from '../../stores/outline'
 import { PDF_ZOOM_PROFILE, useZoomStore } from '../../stores/zoom'
+import { registerDocumentFlusher } from '../../utils/documents/flush'
 import { hashDocumentContent } from '../../utils/ai/document-revision'
 
 const props = withDefaults(
@@ -62,6 +63,17 @@ const zoomStore = useZoomStore()
 let pluginScale = 1
 let hasPluginScale = false
 let disposeFit: (() => void) | null = null
+let disposeFlusher: (() => void) | null = null
+
+/** 把插件导出的 data URL 解成字节；宿主只负责落盘 */
+function decodeImageDataUrl(dataUrl: string): Uint8Array | null {
+  const match = /^data:[^;]+;base64,(.+)$/s.exec(dataUrl)
+  if (!match) return null
+  const binary = atob(match[1]!)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
 
 function clearHandshakeTimer(): void {
   if (handshakeTimer !== null) {
@@ -155,6 +167,14 @@ function createHost(target: PluginChannel): PluginHost | null {
       pluginScale = scale
       hasPluginScale = true
       zoomStore.set(props.tabId, scale, PDF_ZOOM_PROFILE)
+    },
+    // 插件导出的图片由宿主落盘（复用「导出图片」通道）
+    exportImage: async ({ dataUrl, format }) => {
+      const bytes = decodeImageDataUrl(dataUrl)
+      if (!bytes) return
+      const name = fileStore.activeTab?.fileInfo?.name ?? '图表.drawio'
+      const baseName = name.replace(/\.drawio$/i, '') || '图表'
+      await api.exportMindMapImage(baseName, format, bytes)
     }
   })
 }
@@ -199,6 +219,12 @@ onMounted(() => {
   disposeFit = zoomStore.registerFit(props.tabId, () => {
     void host?.fitWidth()
   })
+  // 可写插件：保存前先让它把去抖窗口里的最后改动冲刷进 store
+  if (props.capabilities.includes('document:write')) {
+    disposeFlusher = registerDocumentFlusher(props.tabId, async () => {
+      await host?.flush()
+    })
+  }
 })
 
 // 换插件（同一个标签被别的插件接管）时重建通道，避免旧通道继续接收新插件的消息
@@ -229,6 +255,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('inkase:outline-jump', handleOutlineJump)
   disposeFit?.()
   disposeFit = null
+  disposeFlusher?.()
+  disposeFlusher = null
   teardown()
 })
 
