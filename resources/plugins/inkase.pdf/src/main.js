@@ -139,13 +139,8 @@ window.addEventListener('keydown', (event) => {
   else if (event.key === 'ArrowRight' || event.key === 'PageDown') step(1)
 })
 
-// 宿主 → 插件：握手。返回值即握手响应，宿主据此判定「插件起来了」
-window.inkase.onActivate((payload) => {
-  if (payload && payload.tabId) {
-    void openDocument({ tabId: payload.tabId, fileName: payload.fileName })
-  }
-  return { ready: true, apiVersion: 1 }
-})
+// 宿主 → 插件：握手。只回答「起来了」，文档由宿主紧接着发 document.open
+window.inkase.onActivate(() => ({ ready: true, apiVersion: 1 }))
 
 // 宿主 → 插件：文档切换 / 关闭 / 外部改动
 window.inkase.handle('document.open', async (payload) => {
