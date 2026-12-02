@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   IconAlertTriangle,
@@ -11,7 +11,7 @@ import {
 } from '@tabler/icons-vue'
 import { useFileStore } from '../../stores/file'
 import { DiagramBridge } from '../../utils/diagram/bridge'
-import { registerDiagramFlusher } from '../../utils/diagram/flush'
+import { registerDocumentFlusher } from '../../utils/documents/flush'
 import { decodeDiagramDataUrl } from '../../../shared/diagram/embed'
 import { normalizeDiagramXml } from '../../../shared/diagram/document'
 
@@ -251,7 +251,7 @@ watch(
 let unregisterFlusher: (() => void) | null = null
 
 onMounted(async () => {
-  unregisterFlusher = registerDiagramFlusher(tabId.value ?? '', async () => {
+  unregisterFlusher = registerDocumentFlusher(tabId.value ?? '', async () => {
     const bridgeInstance = bridge.value
     if (!bridgeInstance || status.value !== 'ready') return
     // 等一拍：外部写入（AI 改正文、重新打开）触发的 watcher 是批处理的，
