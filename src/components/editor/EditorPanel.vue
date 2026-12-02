@@ -16,6 +16,7 @@ import MarkdownToolbar from './MarkdownToolbar.vue'
 import HtmlPreview from './HtmlPreview.vue'
 import TabBar from './TabBar.vue'
 import { resolveEditor, editorRegistryRevision } from './editor-registry'
+import { pluginCapabilities } from '../../plugins/registry'
 import { Splitpanes, Pane } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
 
@@ -110,7 +111,11 @@ const resolvedEditor = computed(() => {
 const editorProps = computed(() => {
   const def = resolvedEditor.value
   if (!def?.pluginId) return {}
-  return { pluginId: def.pluginId, tabId: fileStore.activeTabId ?? '' }
+  return {
+    pluginId: def.pluginId,
+    tabId: fileStore.activeTabId ?? '',
+    capabilities: pluginCapabilities(def.pluginId)
+  }
 })
 
 /**
