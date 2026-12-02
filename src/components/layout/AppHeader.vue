@@ -1038,6 +1038,18 @@ async function runCommand(id: CommandId): Promise<void> {
   // 同步快路径：没人认领就不 await，保证内建命令的执行时机与改造前一致
   if (hasCommandHandler(id) && (await runCommandById(id, {}))) return
 
+  try {
+    runBuiltinCommand(id)
+  } catch (error) {
+    // 派发器在 keydown 回调里被 `void runCommand(...)` 调用：内建分支里若有同步
+    // 异常（store 内部抛错等），不接住就会变成 unhandled rejection，日志位置也
+    // 从「按键处」漂到「Promise 处」。这里收口，保持改造前「错误就地可见」的观感。
+    console.error(`[commands] 内建命令执行失败：${id}`, error)
+  }
+}
+
+/** 内建命令的映射表；没人注册的命令最终落到这里 */
+function runBuiltinCommand(id: CommandId): void {
   switch (id) {
     case 'file.new':
       void newFile()
