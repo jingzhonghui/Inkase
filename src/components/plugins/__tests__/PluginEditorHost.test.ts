@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 
+import { beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import PluginEditorHost from '../PluginEditorHost.vue'
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 const mocks = vi.hoisted(() => ({
   dispose: vi.fn(),

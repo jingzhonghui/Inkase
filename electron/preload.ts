@@ -495,6 +495,13 @@ export interface ElectronAPI {
   revealPlugin: (id: string) => Promise<{ success: boolean; error?: string }>
   /** 重新扫描插件目录，返回最新列表 */
   reloadPlugins: () => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 为插件签发资产 URL（token 只在主进程签，渲染层拿不到任意路径） */
+  signPluginAsset: (input: {
+    pluginId: string
+    tabId: string
+    path: string
+    allow: string[]
+  }) => Promise<{ success: boolean; data?: { url: string }; error?: string }>
 
   // 自动更新
   checkForUpdates: () => Promise<{ success: boolean; error?: string }>
@@ -766,6 +773,7 @@ const api: ElectronAPI = {
     ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.ENABLE, { id, enabled }),
   revealPlugin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.REVEAL, id),
   reloadPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.RELOAD),
+  signPluginAsset: (input) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.ASSET_URL, input),
 
   // 自动更新
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CHECK),

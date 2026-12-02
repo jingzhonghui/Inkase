@@ -19,6 +19,10 @@ import {
   createPluginChannel,
   type PluginChannel
 } from '../../plugins/channel'
+import { createPluginHost, type PluginHost } from '../../plugins/host'
+import { createDocumentBroker } from '../../plugins/document-broker'
+import { useFileStore } from '../../stores/file'
+import { hashDocumentContent } from '../../utils/ai/document-revision'
 
 const props = withDefaults(
   defineProps<{
@@ -41,7 +45,10 @@ const errorText = ref('')
 const src = computed(() => `inkase-plugin://${props.pluginId}/index.html`)
 
 let channel: PluginChannel | null = null
+let host: PluginHost | null = null
 let handshakeTimer: ReturnType<typeof setTimeout> | null = null
+
+const fileStore = useFileStore()
 
 function clearHandshakeTimer(): void {
   if (handshakeTimer !== null) {
@@ -69,9 +76,57 @@ async function onLoad(): Promise<void> {
     if (state.value === 'error') return
     clearHandshakeTimer()
     state.value = 'ready'
+    // 握手成功后立刻把当前文档交出去；插件在收到 document.open 之前没有内容可渲染
+    await sendDocumentOpen()
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error))
   }
+}
+
+/** 把当前标签的快照交给插件（D7：插件拿到的是只读快照，写回仍走 broker） */
+async function sendDocumentOpen(): Promise<void> {
+  if (!host) return
+  const tab = fileStore.activeTab
+  if (!tab?.fileInfo) return
+  await host.openDocument({
+    tabId: props.tabId,
+    fileName: tab.fileInfo.name,
+    format: tab.fileInfo.format,
+    content: tab.content ?? '',
+    revision: tab.revision ?? 0,
+    contentHash: hashDocumentContent(tab.content ?? ''),
+    readOnly: false
+  })
+}
+
+/** 组装宿主服务：请求分发 + 资产 token 签发 */
+function createHost(target: PluginChannel): PluginHost | null {
+  const api = window.electronAPI
+  if (!api?.signPluginAsset) return null
+  const tab = fileStore.activeTab
+  const broker = createDocumentBroker({
+    read: (tabId) => {
+      const current = fileStore.tabs.find((item) => item.id === tabId)
+      if (!current?.fileInfo) return null
+      return {
+        content: current.content ?? '',
+        fileName: current.fileInfo.name,
+        format: current.fileInfo.format
+      }
+    },
+    // D7：写内存 + 置脏；落盘仍由内核 saveFile 负责
+    applyContent: (tabId: string, content: string) => fileStore.updateTabContent(tabId, content)
+  })
+  return createPluginHost({
+    channel: target,
+    pluginId: props.pluginId,
+    tabId: props.tabId,
+    capabilities: new Set(props.capabilities),
+    broker,
+    // 单文件文档才有磁盘路径可读；容器类由后续计划补
+    documentPath: tab?.fileInfo?.path,
+    signAsset: (input) => api.signPluginAsset(input)
+  })
 }
 
 function createChannel(): void {
@@ -83,6 +138,7 @@ function createChannel(): void {
     capabilities: new Set(props.capabilities),
     post: (rpcFrame) => frame.contentWindow?.postMessage(rpcFrame, '*')
   })
+  host = createHost(channel)
   window.addEventListener('message', channel.handleMessage)
 }
 
@@ -103,6 +159,10 @@ watch(
 
 function teardown(): void {
   clearHandshakeTimer()
+  if (host) {
+    host.dispose()
+    host = null
+  }
   if (channel) {
     window.removeEventListener('message', channel.handleMessage)
     channel.dispose()

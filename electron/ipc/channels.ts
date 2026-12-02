@@ -213,6 +213,8 @@ export const IPC_CHANNELS = {
     /** invoke(id) → 在文件管理器中定位插件目录 */
     REVEAL: 'plugin:reveal',
     /** invoke() → 重新扫描并返回最新列表 */
-    RELOAD: 'plugin:reload'
+    RELOAD: 'plugin:reload',
+    /** invoke({ pluginId, tabId, path, allow }) → { url }；资产 token 只在这里签发 */
+    ASSET_URL: 'plugin:assetUrl'
   }
 } as const

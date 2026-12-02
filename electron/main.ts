@@ -1,6 +1,5 @@
 import { app, shell, BrowserWindow, ipcMain, screen, safeStorage } from 'electron'
 import * as fs from 'fs'
-import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { IPC_CHANNELS } from './ipc/channels'
@@ -57,6 +56,7 @@ import { registerExternalWatchHandlers } from './ipc/watch-handlers'
 import { registerGraphHandlers } from './graph/handlers'
 import {
   getPluginPolicy,
+  PLUGIN_ASSET_SECRET,
   refreshPluginIndex,
   registerPluginHandlers,
   resolvePluginDir
@@ -95,7 +95,7 @@ registerAssetSchemePrivileges()
  *
  * 仅存内存：应用重启后旧 token 自然失效，不需要额外的吊销逻辑。
  */
-const ASSET_TOKEN_SECRET = randomUUID()
+const ASSET_TOKEN_SECRET = PLUGIN_ASSET_SECRET
 
 /** 沙箱冒烟用的探针插件 id（不合规 id 会被校验器拒，这里用合法形态） */
 const PROBE_PLUGIN_ID = 'inkase.probe'

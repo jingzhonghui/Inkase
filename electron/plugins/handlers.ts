@@ -9,7 +9,10 @@
  */
 import { app, ipcMain, shell } from 'electron'
 import * as fsp from 'node:fs/promises'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS } from '../ipc/channels'
 import type { PluginPolicy } from '../../shared/plugins/manifest'
 import { discoverPlugins, type DiscoveredPlugin, type DiscoveryResult } from './discovery'
@@ -20,6 +23,19 @@ import {
   writePluginState,
   type PluginStateFile
 } from './state-store'
+import { buildAssetUrl, signAssetToken, type AssetTokenPayload } from './asset-protocol'
+
+/**
+ * 资产 token 的签名密钥。
+ *
+ * 仅存内存：应用重启后旧 token 自然失效，不需要额外的吊销逻辑。
+ * 放在这里而不是 main.ts，是因为签发（本文件）与校验（`registerAssetProtocol`）
+ * 必须用同一把钥匙，而后者也由 main.ts 从这里取。
+ */
+export const PLUGIN_ASSET_SECRET = randomUUID()
+
+/** token 有效期：10 分钟（设计文档 §8.4） */
+const ASSET_TOKEN_TTL_MS = 10 * 60 * 1000
 
 /**
  * 内置插件目录。
@@ -174,6 +190,48 @@ export function registerPluginHandlers(): void {
       if (!plugin) return { success: false, error: '插件不存在' }
       shell.showItemInFolder(plugin.dir)
       return { success: true }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.ASSET_URL,
+    async (
+      _event,
+      payload: { pluginId?: unknown; tabId?: unknown; path?: unknown; allow?: unknown }
+    ): Promise<{ success: boolean; data?: { url: string }; error?: string }> => {
+      if (
+        typeof payload?.pluginId !== 'string' ||
+        typeof payload.tabId !== 'string' ||
+        typeof payload.path !== 'string' ||
+        !Array.isArray(payload.allow) ||
+        !payload.allow.every((item) => typeof item === 'string')
+      ) {
+        return { success: false, error: '参数无效' }
+      }
+      // 只给「已发现且启用」的插件签 token，停用的插件不该还能读文件
+      if (!pluginIndex.has(payload.pluginId)) return { success: false, error: '插件不存在' }
+      if (!isPluginCurrentlyEnabled(payload.pluginId)) {
+        return { success: false, error: '插件已停用' }
+      }
+
+      const target = path.resolve(payload.path)
+      try {
+        if (!fs.statSync(target).isFile()) return { success: false, error: '目标不是文件' }
+      } catch {
+        return { success: false, error: '目标不存在' }
+      }
+
+      const tokenPayload: AssetTokenPayload = {
+        v: 1,
+        pluginId: payload.pluginId,
+        tabId: payload.tabId,
+        // 单文件根：放行范围由 allow 精确限定
+        root: path.dirname(target),
+        allow: payload.allow as string[],
+        exp: Date.now() + ASSET_TOKEN_TTL_MS
+      }
+      const token = signAssetToken(tokenPayload, PLUGIN_ASSET_SECRET)
+      return { success: true, data: { url: buildAssetUrl(token, path.basename(target)) } }
     }
   )
 }
