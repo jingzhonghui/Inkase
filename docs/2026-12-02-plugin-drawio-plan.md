@@ -412,3 +412,30 @@ git commit -m "test(plugins): drawio 写入冲突与降级回归"
 ## 后续
 
 `inkase.mindmap`（资产 + 导出 + `menu.show`）与插件生态（第三方安装/签名/审批）分别在下一份计划中展开。
+
+---
+
+## 执行进度
+
+| 任务 | 状态 | 提交 |
+|---|---|---|
+| Task 1 协议 webapp 附加根 + `frameSelf` | ✅ 完成 | `4dbc32b` |
+| Task 2 `inkase.drawio` 插件包与 embed 桥 | ✅ 完成 | `e13efac` |
+| Task 3 宿主 status / export / flush | ✅ 完成 | `743c16d` |
+| Task 4 退役内核 drawio 与旧协议 | ✅ 完成 | `bae70ca`、`c1233e2` |
+| Task 5 端到端与打包验收 | ⚠️ 代码回归已完成；`smoke:plugin` / `build:win` 需先修复本机 node_modules |
+
+**已验证（可复跑）**
+
+- 全量测试：`218 files / 2800 passed / 2 skipped`
+- 类型检查：`tsc -p tsconfig.node.json` 与 `vue-tsc -p tsconfig.web.json` 均通过
+- 真实链路（最小 Electron 复现，复用真实 `protocol.ts` + `resources/drawio`）：
+  `activate → document.open → 加载 drawio → status.set（图元 0）→ document.flush → document.write（revision=1）`
+
+**待人工/打包验收（本机环境受限）**
+
+- `pnpm run smoke:plugin` → 退出码 0
+- `pnpm run build:win` → `after-pack` 校验通过
+- 开发态打开 `.drawio`：编辑 → `Ctrl+S` 重开改动仍在；源码模式改动后 autosave 返回 `E_CONFLICT` 不覆盖；停用插件后回退文本编辑器
+
+**已知环境问题**：本机 `pnpm install` 因杀软占用 `node_modules` 的符号链接而失败（`ENOENT: unlink`），会让 `pnpm run *` 先触发安装并中止。需把仓库与 `%TEMP%` 加入杀软信任区后重跑，或直接使用 `node_modules/.bin/*` 执行测试。
