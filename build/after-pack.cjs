@@ -81,9 +81,50 @@ function ensureDiagramWebapp(context) {
 function afterPack(context) {
   ensureChromeSandboxPermissions(context)
   ensureDiagramWebapp(context)
+  ensurePluginBundles(packagedResourcesDir(context))
+}
+
+/**
+ * 校验内置插件真的进了安装包。
+ *
+ * 与图表组件同一种事故模式：`resources/plugins` 一旦漏进 extraResources，
+ * electron-builder 只会静默跳过，安装包照样生成，用户打开 PDF 时才知道
+ * 「插件没装」。`vendor/` 尤其容易漏——它是 `scripts/build-plugins.mjs`
+ * 从 node_modules 拷出来的、不入库的生成物。
+ */
+function ensurePluginBundles(resourcesPath) {
+  const required = [
+    path.join('plugins', 'inkase.pdf', 'plugin.json'),
+    path.join('plugins', 'inkase.pdf', 'index.html'),
+    path.join('plugins', 'inkase.pdf', 'src', 'main.js'),
+    // 缺了这两个，pdf.js 根本加载不起来，插件会一直停在「正在加载 PDF…」
+    path.join('plugins', 'inkase.pdf', 'vendor', 'pdf.min.mjs'),
+    path.join('plugins', 'inkase.pdf', 'vendor', 'pdf.worker.min.mjs')
+  ]
+
+  for (const relative of required) {
+    const full = path.join(resourcesPath, relative)
+    let stat
+    try {
+      stat = fs.statSync(full)
+    } catch {
+      throw new Error(
+        [
+          '内置插件没有打进安装包：',
+          `  缺少 ${full}`,
+          '  resources/plugins 由 scripts/build-plugins.mjs 准备（dev / build / postinstall 会自动调用），',
+          '  请先运行 `node scripts/build-plugins.mjs` 后重新打包。'
+        ].join('\n')
+      )
+    }
+    if (!stat.isFile() || stat.size === 0) {
+      throw new Error(`内置插件文件为空：${full}`)
+    }
+  }
 }
 
 module.exports = afterPack
 module.exports.ensureChromeSandboxPermissions = ensureChromeSandboxPermissions
 module.exports.ensureDiagramWebapp = ensureDiagramWebapp
+module.exports.ensurePluginBundles = ensurePluginBundles
 module.exports.packagedResourcesDir = packagedResourcesDir

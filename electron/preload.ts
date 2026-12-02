@@ -24,6 +24,7 @@ import type {
 } from './sync/types'
 import type { XmindImportWarnings } from '../shared/mindmap/xmind'
 import type { FileLinkRecord, GraphPayload } from '../shared/graph/types'
+import type { PluginScanResult } from './plugins/handlers'
 
 export type { UpdateInfoPayload, UpdateProgressPayload }
 
@@ -482,6 +483,26 @@ export interface ElectronAPI {
     error?: string
   }>
 
+  // 插件
+  /** 扫描内置与用户插件目录；坏掉的插件进列表并带错误码，不阻断其他插件 */
+  listPlugins: () => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 启用/禁用插件，返回最新列表 */
+  setPluginEnabled: (
+    id: string,
+    enabled: boolean
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 在文件管理器中定位插件目录 */
+  revealPlugin: (id: string) => Promise<{ success: boolean; error?: string }>
+  /** 重新扫描插件目录，返回最新列表 */
+  reloadPlugins: () => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 为插件签发资产 URL（token 只在主进程签，渲染层拿不到任意路径） */
+  signPluginAsset: (input: {
+    pluginId: string
+    tabId: string
+    path: string
+    allow: string[]
+  }) => Promise<{ success: boolean; data?: { url: string }; error?: string }>
+
   // 自动更新
   checkForUpdates: () => Promise<{ success: boolean; error?: string }>
   downloadUpdate: () => Promise<{ success: boolean; error?: string }>
@@ -745,6 +766,14 @@ const api: ElectronAPI = {
   refreshGraphFile: (root, relativePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.GRAPH.REFRESH_FILE, root, relativePath),
   createGraphLink: (input) => ipcRenderer.invoke(IPC_CHANNELS.GRAPH.CREATE_LINK, input),
+
+  // 插件
+  listPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.LIST),
+  setPluginEnabled: (id: string, enabled: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.ENABLE, { id, enabled }),
+  revealPlugin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.REVEAL, id),
+  reloadPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.RELOAD),
+  signPluginAsset: (input) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.ASSET_URL, input),
 
   // 自动更新
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CHECK),

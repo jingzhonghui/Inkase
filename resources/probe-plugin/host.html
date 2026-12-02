@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>sandbox host</title>
+  </head>
+  <body>
+    <!--
+      宿主页：**故意用 file:// 加载**（main.ts 走 loadFile），与插件页
+      `inkase-plugin://inkase.probe` 跨域，复现生产里「iframe 与宿主不同源」的关系。
+
+      iframe 的 sandbox 与 `PluginEditorHost.vue` 保持一致 —— 这条冒烟测的就是
+      生产属性的真实效果，不是另造一套更严的配置。
+    -->
+    <script>
+      window.addEventListener('message', function (event) {
+        var data = event.data
+        if (!data || data.kind !== 'PROBE_RESULT') return
+        console.log(
+          'PROBE_RESULT ' +
+            JSON.stringify({ isolated: data.isolated, canRequire: data.canRequire })
+        )
+      })
+    </script>
+    <iframe sandbox="allow-scripts allow-same-origin" src="inkase-plugin://inkase.probe/index.html"></iframe>
+  </body>
+</html>

@@ -55,6 +55,19 @@ import { registerSyncHandlers } from './ipc/sync-handlers'
 import { registerExternalWatchHandlers } from './ipc/watch-handlers'
 import { registerGraphHandlers } from './graph/handlers'
 import {
+  getPluginPolicy,
+  PLUGIN_ASSET_SECRET,
+  refreshPluginIndex,
+  registerPluginHandlers,
+  resolvePluginDir
+} from './plugins/handlers'
+import { registerPluginProtocol, registerPluginSchemePrivileges } from './plugins/protocol'
+import {
+  registerAssetProtocol,
+  registerAssetSchemePrivileges
+} from './plugins/asset-protocol'
+import { isPathWithinRoot } from './workspace/workspace-authorization'
+import {
   loadWindowState,
   resolveWindowState,
   saveWindowState,
@@ -72,6 +85,25 @@ if (process.env.APPIMAGE) {
 registerPreviewSchemePrivileges()
 // draw.io webapp 走自己的协议：同样要在 ready 之前声明特权
 registerDiagramSchemePrivileges()
+// 插件静态资源协议：privileges 同样必须在 ready 之前声明
+registerPluginSchemePrivileges()
+// 插件资产协议（容器内图片/附件）：同上
+registerAssetSchemePrivileges()
+
+/**
+ * 资产 token 的签名密钥。
+ *
+ * 仅存内存：应用重启后旧 token 自然失效，不需要额外的吊销逻辑。
+ */
+const ASSET_TOKEN_SECRET = PLUGIN_ASSET_SECRET
+
+/** 沙箱冒烟用的探针插件 id（不合规 id 会被校验器拒，这里用合法形态） */
+const PROBE_PLUGIN_ID = 'inkase.probe'
+
+/** 仅在 `--plugin-sandbox-probe` 下非空：探针目录绝对路径 */
+const probePluginDir = process.argv.includes('--plugin-sandbox-probe')
+  ? resolve(__dirname, '../../resources/probe-plugin')
+  : null
 
 let mainWindow: BrowserWindow | null = null
 const pendingOpenTargets: LaunchTarget[] = []
@@ -173,6 +205,43 @@ function focusMainWindow(): void {
 /**
  * 创建主窗口
  */
+/**
+ * 沙箱冒烟：加载「宿主页 + sandbox iframe」组合，把结论打到 stdout。
+ *
+ * 为什么不是直接 `loadURL('inkase-plugin://...')`：顶层窗口里 `parent` 就是自己，
+ * `parent.document` 永远不抛错，测出来的 `isolated=false` 是假阴性。必须让插件
+ * 真的跑在 iframe 里，且 iframe 与宿主页跨域——这正是生产里的结构。
+ */
+function runPluginSandboxProbe(probeDir: string): void {
+  const probe = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  let reported = false
+  const report = (text: string): void => {
+    if (reported) return
+    reported = true
+    process.stdout.write(`${text}\n`)
+    setTimeout(() => app.exit(text.includes('"isolated":true') ? 0 : 1), 50)
+  }
+
+  probe.webContents.on('console-message', (_event, _level, message) => {
+    if (message.includes('PROBE_RESULT')) report(message)
+  })
+
+  probe.loadFile(join(probeDir, 'host.html')).catch((error: unknown) => {
+    report(`PROBE_RESULT {"error":"${error instanceof Error ? error.message : String(error)}"}`)
+  })
+
+  // 兜底：探针脚本自己炸了也不能让 CI 挂死
+  setTimeout(() => report('PROBE_RESULT {"error":"timeout"}'), 20_000)
+}
+
 function createWindow(): void {
   // 开发模式用项目根目录，生产模式用 out 的上级目录
   const iconPath = is.dev
@@ -353,7 +422,7 @@ async function bootstrap(): Promise<void> {
     focusMainWindow()
   })
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     electronApp.setAppUserModelId('com.inkase.app')
 
     // 默认打开或关闭开发者工具（仅开发环境）
@@ -452,6 +521,13 @@ async function bootstrap(): Promise<void> {
     // 注册 draw.io webapp 协议 handlers（图表编辑器用 iframe 加载它）
     registerDiagramProtocol()
 
+    // 插件资产协议：容器内图片/附件的读取（token 由 handlers 签发）
+    registerAssetProtocol({
+      secret: ASSET_TOKEN_SECRET,
+      realpath: (p) => fs.realpathSync(p),
+      isWithinRoot: (root, target) => isPathWithinRoot(root, target)
+    })
+
     // 注册同步 IPC handlers
     registerSyncHandlers(syncEngine, () => mainWindow)
 
@@ -463,6 +539,24 @@ async function bootstrap(): Promise<void> {
 
     // 注册知识图谱 handlers
     registerGraphHandlers()
+
+    // 注册插件发现 handlers（内置 + 用户插件目录）
+    registerPluginHandlers()
+
+    // 先建一次插件索引，再挂协议：插件 iframe 一打开就要能解析到磁盘目录
+    await refreshPluginIndex()
+    registerPluginProtocol({
+      // 冒烟模式下额外放行探针目录（它不在插件索引里，也不进安装包）
+      resolvePluginDir: (id) =>
+        probePluginDir && id === PROBE_PLUGIN_ID ? probePluginDir : resolvePluginDir(id),
+      getPolicy: getPluginPolicy
+    })
+
+    // 沙箱冒烟：只开一个隐藏窗口加载探针，不建主窗口
+    if (probePluginDir) {
+      runPluginSandboxProbe(probePluginDir)
+      return
+    }
 
     createWindow()
 

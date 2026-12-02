@@ -15,6 +15,7 @@ import {
   IconKeyboard,
   IconPalette,
   IconPhoto,
+  IconPlugConnected,
   IconRobot,
   IconTypography
 } from '@tabler/icons-vue'
@@ -23,6 +24,7 @@ import AiSection from './sections/AiSection.vue'
 import EditorSection from './sections/EditorSection.vue'
 import FilesSection from './sections/FilesSection.vue'
 import GeneralSection from './sections/GeneralSection.vue'
+import PluginsSection from './sections/PluginsSection.vue'
 import ShortcutsSection from './sections/ShortcutsSection.vue'
 import { registerSettingsSection, type SectionDef } from './section-registry'
 import type { SettingsSectionId } from './types'
@@ -72,6 +74,14 @@ const BUILTIN_SECTIONS: readonly (SectionDef & { id: SettingsSectionId })[] = [
     icon: IconAdjustmentsHorizontal,
     desc: '标签页与窗口层面的行为。',
     component: GeneralSection
+  },
+  {
+    id: 'plugins',
+    label: '插件',
+    icon: IconPlugConnected,
+    // 列表来自主进程扫描，进面板才拉一次，不做草稿
+    desc: '管理内置与本地插件。',
+    component: PluginsSection
   }
 ]
 

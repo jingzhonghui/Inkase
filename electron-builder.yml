@@ -66,6 +66,12 @@ extraResources:
     to: drawio
     filter:
       - '**/*'
+  # 内置插件（`node scripts/build-plugins.mjs` 准备，dev/build/postinstall 自动调用）。
+  # 打包后由 electron/plugins/handlers.ts 的 builtinPluginDir() 读 resources/plugins。
+  - from: resources/plugins
+    to: plugins
+    filter:
+      - '**/*'
 win:
   artifactName: '${productName}-${arch}-${version}.${ext}'
   target:

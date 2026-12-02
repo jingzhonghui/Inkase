@@ -204,5 +204,17 @@ export const IPC_CHANNELS = {
       AUTHORIZE: 'ai:workspace:authorize'
     },
     EVENT: 'ai:run:event'
+  },
+  PLUGIN: {
+    /** invoke() → { plugins, errors }；每次调用都重新扫描，插件装完不必重启 */
+    LIST: 'plugin:list',
+    /** invoke({ id, enabled }) → 最新 PluginListItem[] */
+    ENABLE: 'plugin:enable',
+    /** invoke(id) → 在文件管理器中定位插件目录 */
+    REVEAL: 'plugin:reveal',
+    /** invoke() → 重新扫描并返回最新列表 */
+    RELOAD: 'plugin:reload',
+    /** invoke({ pluginId, tabId, path, allow }) → { url }；资产 token 只在这里签发 */
+    ASSET_URL: 'plugin:assetUrl'
   }
 } as const
