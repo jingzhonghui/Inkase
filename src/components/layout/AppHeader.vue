@@ -22,6 +22,7 @@ import { useWorkspaceStore } from '../../stores/workspace'
 import { buildBarItems } from '../../utils/tab-order'
 import { useSyncStore } from '../../stores/sync'
 import { detectPlatform } from '../../shortcuts/binding'
+import { runCommandById, hasCommandHandler } from '../../shortcuts/handlers'
 import { isForwardedCommand, pushShortcutsToMain } from '../../shortcuts/main-sync'
 import { matchCommand } from '../../shortcuts/match'
 import {
@@ -1030,8 +1031,13 @@ function isAnyDialogOpen(): boolean {
  *
  * 派发只负责「命令 → 动作」的映射，键位判断全在注册表与 `matchCommand` 里。
  * 这样将来加录制界面时，改的是绑定数据，不是这张表。
+ *
+ * 先问命令处理器注册表（插件可接管），没人认领才走下面的内建分支。
  */
-function runCommand(id: CommandId): void {
+async function runCommand(id: CommandId): Promise<void> {
+  // 同步快路径：没人认领就不 await，保证内建命令的执行时机与改造前一致
+  if (hasCommandHandler(id) && (await runCommandById(id, {}))) return
+
   switch (id) {
     case 'file.new':
       void newFile()
@@ -1102,7 +1108,7 @@ function handleKeydown(event: KeyboardEvent): void {
   if (!command) return
 
   event.preventDefault()
-  runCommand(command.id)
+  void runCommand(command.id)
 }
 
 let removeMaximizedListener: (() => void) | null = null
@@ -1142,7 +1148,7 @@ onMounted(async () => {
   // 只判 electronAPI 是否存在会让这里直接抛 TypeError。
   removeShortcutListener =
     window.electronAPI?.onAppShortcut?.((commandId) => {
-      if (isForwardedCommand(commandId)) runCommand(commandId)
+      if (isForwardedCommand(commandId)) void runCommand(commandId)
     }) ?? null
 })
 
