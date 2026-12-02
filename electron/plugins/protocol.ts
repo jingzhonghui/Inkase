@@ -56,6 +56,7 @@ const MIME_TYPES: Record<string, string> = {
 export function buildPluginCsp(policy: PluginPolicy = {}): string {
   const script = ["'self'", ...(policy.wasm ? ["'wasm-unsafe-eval'"] : [])]
   const connect = ['inkase-asset:', ...(policy.connectSelf ? ["'self'"] : [])]
+  const frame = policy.frameSelf ? "'self'" : "'none'"
   return [
     "default-src 'none'",
     `script-src ${script.join(' ')}`,
@@ -66,7 +67,7 @@ export function buildPluginCsp(policy: PluginPolicy = {}): string {
     "worker-src 'self'",
     `connect-src ${connect.join(' ')}`,
     "object-src 'none'",
-    "frame-src 'none'",
+    `frame-src ${frame}`,
     "base-uri 'none'",
     "form-action 'none'"
   ].join('; ')
@@ -128,6 +129,59 @@ export function resolvePluginAssetPath(root: string, rawUrl: string): PluginAsse
   return { filePath: absolute, injectBridge: path.extname(absolute).toLowerCase() === '.html' }
 }
 
+/**
+ * 解析 `inkase-plugin://<id>/webapp/<rel>` 到**宿主注册的附加 webapp 根**。
+ *
+ * 为什么需要它：draw.io 的 45MB webapp 留在 `resources/drawio` 原地，不复制进
+ * 插件目录；插件目录里只放一个轻量包装页。附加根由宿主按 pluginId 注入，
+ * **不是清单能声明的**——否则插件就能把自己指向任意目录。
+ *
+ * 规则与 `resolvePluginAssetPath` 一致（逐段校验 + 根内包含），差别只有两点：
+ * 必须先出现 `/webapp/` 前缀；返回结果**永不注入桥脚本**（webapp 是子 iframe，
+ * 由包装页而不是它自己跟宿主通信）。
+ */
+export function resolveWebappAssetPath(root: string, rawUrl: string): PluginAssetTarget | null {
+  let url: URL
+  try {
+    url = new URL(rawUrl)
+  } catch {
+    return null
+  }
+  if (url.protocol !== `${PLUGIN_SCHEME}:`) return null
+  if (!url.host) return null
+
+  // 与 resolvePluginAssetPath 同理：用原始串保留 `..`，不能读规范化后的 pathname
+  const afterScheme = rawUrl.slice(rawUrl.indexOf('://') + 3)
+  const slashAt = afterScheme.indexOf('/')
+  const rawPath = slashAt < 0 ? '/' : afterScheme.slice(slashAt)
+  let pathname: string
+  try {
+    pathname = decodeURIComponent(rawPath.split('#')[0].split('?')[0])
+  } catch {
+    return null
+  }
+
+  const prefix = '/webapp/'
+  if (!pathname.startsWith(prefix)) return null
+  const rest = pathname.slice(prefix.length)
+  if (rest.length === 0) return null
+
+  const segments = rest.split('/')
+  if (
+    segments.some(
+      (segment) =>
+        segment.length === 0 || segment === '.' || segment === '..' || /[\\/]/.test(segment)
+    )
+  ) {
+    return null
+  }
+
+  const absolute = path.resolve(root, ...segments)
+  const normalizedRoot = path.resolve(root)
+  if (absolute !== normalizedRoot && !absolute.startsWith(normalizedRoot + path.sep)) return null
+  return { filePath: absolute, injectBridge: false }
+}
+
 /** 读文件构造响应；目录或不存在一律 404，并带上注入的 CSP */
 function createPluginAssetResponse(target: PluginAssetTarget, csp: string): Response {
   let stat: fs.Stats
@@ -183,6 +237,14 @@ export interface PluginProtocolDeps {
   resolvePluginDir: (pluginId: string) => string | null
   /** pluginId → 清单 policy；未声明返回 undefined */
   getPolicy: (pluginId: string) => PluginPolicy | undefined
+  /**
+   * pluginId → 附加 webapp 根目录（可选）。
+   *
+   * 目前只有内置 `inkase.drawio` 使用：45MB 的 draw.io webapp 留在
+   * `resources/drawio` 原地，由宿主把 `inkase-plugin://inkase.drawio/webapp/*`
+   * 映射过去。**不放宽清单的 `main` 约束**，因此插件无法把自己指向任意目录。
+   */
+  resolveWebappDir?: (pluginId: string) => string | null
 }
 
 /** 挂上协议处理器。必须在 app ready 之后调用。 */
@@ -211,6 +273,15 @@ export function registerPluginProtocol(deps: PluginProtocolDeps): void {
 
     const root = deps.resolvePluginDir(url.host)
     if (!root) return new Response('Not Found', { status: 404 })
+
+    // 附加 webapp 根：draw.io 这类「45MB 不复制」的内置插件走这里
+    if (url.pathname.startsWith('/webapp/')) {
+      const webappRoot = deps.resolveWebappDir?.(url.host)
+      if (!webappRoot) return new Response('Not Found', { status: 404 })
+      const target = resolveWebappAssetPath(webappRoot, request.url)
+      if (!target) return new Response('Bad Request', { status: 400 })
+      return createPluginAssetResponse(target, csp)
+    }
 
     const target = resolvePluginAssetPath(root, request.url)
     if (!target) return new Response('Bad Request', { status: 400 })

@@ -81,6 +81,16 @@ describe('parseManifest', () => {
     })
   })
 
+  it('policy 允许 frameSelf，且仍只接受布尔值', () => {
+    expect(parseManifest({ ...base, policy: { frameSelf: true } }, opts)).toMatchObject({
+      ok: true
+    })
+    expect(parseManifest({ ...base, policy: { frameSelf: 'yes' } }, opts)).toMatchObject({
+      ok: false,
+      code: 'E_POLICY_UNKNOWN'
+    })
+  })
+
   it('policy 值不是布尔被拒绝', () => {
     expect(parseManifest({ ...base, policy: { wasm: 'yes' } }, opts)).toMatchObject({
       ok: false,

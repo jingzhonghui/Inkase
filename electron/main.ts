@@ -549,7 +549,14 @@ async function bootstrap(): Promise<void> {
       // 冒烟模式下额外放行探针目录（它不在插件索引里，也不进安装包）
       resolvePluginDir: (id) =>
         probePluginDir && id === PROBE_PLUGIN_ID ? probePluginDir : resolvePluginDir(id),
-      getPolicy: getPluginPolicy
+      getPolicy: getPluginPolicy,
+      // draw.io webapp 留在 resources/drawio 原地，不复制进插件目录
+      resolveWebappDir: (id) =>
+        id === 'inkase.drawio'
+          ? is.dev
+            ? join(app.getAppPath(), 'resources', 'drawio')
+            : join(process.resourcesPath, 'drawio')
+          : null
     })
 
     // 沙箱冒烟：只开一个隐藏窗口加载探针，不建主窗口

@@ -42,6 +42,8 @@ export type PluginTier = 'builtin' | 'verified' | 'unverified'
 export interface PluginPolicy {
   connectSelf?: boolean
   wasm?: boolean
+  /** 允许同源子 iframe（drawio 插件用嵌套 iframe 装 webapp） */
+  frameSelf?: boolean
 }
 
 export interface CustomEditorContribution {
@@ -96,7 +98,7 @@ const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$
 const ENGINE_MIN_PATTERN = /^>=\s*(\d+)\.(\d+)\.(\d+)$/
 
 const CAPABILITY_SET: ReadonlySet<string> = new Set(PLUGIN_CAPABILITIES)
-const POLICY_KEYS = ['connectSelf', 'wasm'] as const
+const POLICY_KEYS = ['connectSelf', 'wasm', 'frameSelf'] as const
 
 function fail(code: string, message: string): ManifestResult {
   return { ok: false, code, message }
