@@ -18,6 +18,10 @@ import type { DocumentFormat } from '../../../shared/documents/format'
 export interface EditorMatchContext {
   format: DocumentFormat
   fileName: string
+  /**
+   * 只读标记。**目前恒为 `false`**（`EditorPanel` 还没有只读视图），
+   * 保留在接口里是为了插件能登记「只读时换一个组件」而不必改签名。
+   */
   readOnly: boolean
 }
 
