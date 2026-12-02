@@ -25,4 +25,23 @@ describe('settings sections', () => {
     off()
     expect(listSettingsSections()).toHaveLength(0)
   })
+
+  it('覆盖后注销回落到前一个（插件停用，内置分节要回来）', () => {
+    const core = { id: 'ai', label: 'AI', icon: c, desc: '', component: c }
+    const plugin = { id: 'ai', label: 'AI 增强', icon: c, desc: '', component: c }
+    registerSettingsSection(core)
+    const offPlugin = registerSettingsSection(plugin)
+    expect(listSettingsSections()[0].label).toBe('AI 增强')
+
+    offPlugin()
+    expect(listSettingsSections()).toHaveLength(1)
+    expect(listSettingsSections()[0].label).toBe('AI')
+  })
+
+  it('同一对象重复登记是幂等的（热重载不堆两层）', () => {
+    const def = { id: 'a', label: 'A', icon: c, desc: '', component: c }
+    registerSettingsSection(def)
+    registerSettingsSection(def)
+    expect(listSettingsSections()).toHaveLength(1)
+  })
 })

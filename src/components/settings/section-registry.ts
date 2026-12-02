@@ -1,13 +1,16 @@
 /**
  * 设置中心分节注册表（内核）
  *
- * 设置中心左栏的六个分组以前写死在 `SettingsDialog.vue` 里。现在它们和插件带来的
+ * 设置中心左栏的分组以前写死在 `SettingsDialog.vue` 里。现在它们和插件带来的
  * 新分组走同一条路径：登记一条 `SectionDef`，设置中心就多一个入口。
  *
  * 约束：
- * 1. **按注册顺序排列**——分组顺序由登记方决定，不由 id 字典序决定。
- * 2. **同 id 后注册者覆盖**，便于热重载与「插件替换内置分节」。
- * 3. 注册表只描述「有哪些分节、由哪个组件渲染」，**不持有**草稿与表单状态：
+ * 1. **按首次登记顺序排列**——分组顺序由登记方决定，不由 id 字典序决定。
+ * 2. **同 id 后注册者优先**，用「栈」保存：插件可以覆盖内置分节。
+ * 3. **注销后回落到前一个**：插件停用时，被它覆盖的内置分节要重新出现——
+ *    只删自己、不连带删掉别人，否则「关掉插件后设置中心少了一节」这种
+ *    静默损坏很难被发现。与 `shortcuts/handlers.ts` 同一种语义。
+ * 4. 注册表只描述「有哪些分节、由哪个组件渲染」，**不持有**草稿与表单状态：
  *    那些仍归 `SettingsDialog`，它按 id 把对应的 v-model 绑定透传下去。
  */
 import type { Component } from 'vue'
@@ -27,31 +30,49 @@ export interface SectionDef {
   lazy?: boolean
 }
 
-const sections: SectionDef[] = []
+/** id → 该 id 的登记栈（末位生效） */
+const stacks = new Map<string, SectionDef[]>()
+
+/** 首次登记的 id 顺序，决定左栏顺序 */
+const order: string[] = []
 
 /** 登记一个分节，返回注销函数 */
 export function registerSettingsSection(def: SectionDef): () => void {
-  const index = sections.findIndex((s) => s.id === def.id)
-  if (index >= 0) {
-    sections[index] = def
-    return () => {
-      const at = sections.indexOf(def)
-      if (at >= 0) sections.splice(at, 1)
-    }
+  const stack = stacks.get(def.id)
+  if (!stack) {
+    stacks.set(def.id, [def])
+    order.push(def.id)
+  } else if (!stack.includes(def)) {
+    // 同一个对象重复登记视为幂等：模块热重载 / 重复调用不该把分节堆成两层
+    stack.push(def)
   }
-  sections.push(def)
+
   return () => {
-    const at = sections.indexOf(def)
-    if (at >= 0) sections.splice(at, 1)
+    const list = stacks.get(def.id)
+    if (!list) return
+    const index = list.indexOf(def)
+    if (index < 0) return
+    list.splice(index, 1)
+    if (list.length > 0) return
+    stacks.delete(def.id)
+    const at = order.indexOf(def.id)
+    if (at >= 0) order.splice(at, 1)
   }
 }
 
-/** 全部已登记的分节，按注册顺序 */
+/** 全部已登记的分节：每个 id 取末位（后注册者优先），按首次登记顺序排列 */
 export function listSettingsSections(): SectionDef[] {
-  return [...sections]
+  const result: SectionDef[] = []
+  for (const id of order) {
+    const stack = stacks.get(id)
+    const top = stack?.[stack.length - 1]
+    if (top) result.push(top)
+  }
+  return result
 }
 
-/** 清空注册表。测试用；应用启动时需再调 `registerBuiltinSettingsSections()` */
+/** 清空注册表。测试用；内核六节由 `builtin-sections.ts` 在模块求值时登记 */
 export function resetSettingsSections(): void {
-  sections.length = 0
+  stacks.clear()
+  order.length = 0
 }
