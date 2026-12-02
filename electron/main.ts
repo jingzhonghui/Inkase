@@ -54,7 +54,13 @@ import { createWorkspaceWatcher } from './sync/watcher'
 import { registerSyncHandlers } from './ipc/sync-handlers'
 import { registerExternalWatchHandlers } from './ipc/watch-handlers'
 import { registerGraphHandlers } from './graph/handlers'
-import { registerPluginHandlers } from './plugins/handlers'
+import {
+  getPluginPolicy,
+  refreshPluginIndex,
+  registerPluginHandlers,
+  resolvePluginDir
+} from './plugins/handlers'
+import { registerPluginProtocol, registerPluginSchemePrivileges } from './plugins/protocol'
 import {
   loadWindowState,
   resolveWindowState,
@@ -73,6 +79,8 @@ if (process.env.APPIMAGE) {
 registerPreviewSchemePrivileges()
 // draw.io webapp 走自己的协议：同样要在 ready 之前声明特权
 registerDiagramSchemePrivileges()
+// 插件静态资源协议：privileges 同样必须在 ready 之前声明
+registerPluginSchemePrivileges()
 
 let mainWindow: BrowserWindow | null = null
 const pendingOpenTargets: LaunchTarget[] = []
@@ -354,7 +362,7 @@ async function bootstrap(): Promise<void> {
     focusMainWindow()
   })
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     electronApp.setAppUserModelId('com.inkase.app')
 
     // 默认打开或关闭开发者工具（仅开发环境）
@@ -467,6 +475,10 @@ async function bootstrap(): Promise<void> {
 
     // 注册插件发现 handlers（内置 + 用户插件目录）
     registerPluginHandlers()
+
+    // 先建一次插件索引，再挂协议：插件 iframe 一打开就要能解析到磁盘目录
+    await refreshPluginIndex()
+    registerPluginProtocol({ resolvePluginDir, getPolicy: getPluginPolicy })
 
     createWindow()
 
