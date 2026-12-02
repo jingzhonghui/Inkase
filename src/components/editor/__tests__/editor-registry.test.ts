@@ -27,12 +27,13 @@ describe('editor registry', () => {
     expect(resolveEditor(ctx('a.pdf', 'pdf'))).toBeNull()
   })
 
-  it('内置登记覆盖四种按格式渲染的编辑器', () => {
+  it('内置登记覆盖图片 / PDF / 导图；.drawio 交给插件，无插件时回退文本', () => {
     registerBuiltinEditors()
     expect(resolveEditor(ctx('pic.png', 'image'))?.id).toBe('core.image')
     expect(resolveEditor(ctx('doc.pdf', 'pdf'))?.id).toBe('core.pdf')
     expect(resolveEditor(ctx('map.inkmind', 'mindmap'))?.id).toBe('core.mindmap')
-    expect(resolveEditor(ctx('flow.drawio', 'diagram'))?.id).toBe('core.diagram')
+    // drawio 已迁成插件；插件停用/缺失时返回 null，由调用方兜底文本编辑器
+    expect(resolveEditor(ctx('flow.drawio', 'diagram'))).toBeNull()
   })
 
   it('版本号随登记与注销变化（插件后注册时界面能重算）', () => {

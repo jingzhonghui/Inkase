@@ -99,7 +99,11 @@ function ensurePluginBundles(resourcesPath) {
     path.join('plugins', 'inkase.pdf', 'src', 'main.js'),
     // 缺了这两个，pdf.js 根本加载不起来，插件会一直停在「正在加载 PDF…」
     path.join('plugins', 'inkase.pdf', 'vendor', 'pdf.min.mjs'),
-    path.join('plugins', 'inkase.pdf', 'vendor', 'pdf.worker.min.mjs')
+    path.join('plugins', 'inkase.pdf', 'vendor', 'pdf.worker.min.mjs'),
+    // drawio 包装页：webapp 本体走 resources/drawio，这三件必须随插件目录分发
+    path.join('plugins', 'inkase.drawio', 'plugin.json'),
+    path.join('plugins', 'inkase.drawio', 'index.html'),
+    path.join('plugins', 'inkase.drawio', 'src', 'main.js')
   ]
 
   for (const relative of required) {

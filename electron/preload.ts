@@ -170,18 +170,6 @@ export interface ElectronAPI {
     data: Uint8Array
   ) => Promise<{ success: boolean; data?: string; error?: string }>
   /**
-   * 图表编辑器依赖的 draw.io webapp 是否就位。
-   *
-   * 打包后它在 `process.resourcesPath/drawio`，渲染层自己拼不出这个路径，
-   * 所以由主进程回答；`packaged` 决定缺失提示是「安装包不完整」还是
-   * 「开发环境跑一次 pnpm run fetch:drawio」——普通用户不该看到构建命令。
-   */
-  getDiagramSupport: () => Promise<{
-    success: boolean
-    data?: { available: boolean; root: string; scheme: string; host: string; packaged: boolean }
-    error?: string
-  }>
-  /**
    * 把应用主题同步成系统级暗色偏好（`nativeTheme.themeSource`）。
    *
    * 图表编辑器是跨域 iframe 里的 draw.io，配色取决于 `prefers-color-scheme`；
@@ -581,7 +569,6 @@ const api: ElectronAPI = {
   closeFile: (filePath?) => ipcRenderer.invoke(IPC_CHANNELS.FILE.CLOSE, filePath),
   exportMindMapImage: (title, format, data) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILE.EXPORT_IMAGE, title, format, data),
-  getDiagramSupport: () => ipcRenderer.invoke(IPC_CHANNELS.DIAGRAM.INFO),
   setThemeSource: (source) => ipcRenderer.invoke(IPC_CHANNELS.THEME.SET_SOURCE, source),
   getRecentFiles: () => ipcRenderer.invoke(IPC_CHANNELS.FILE.RECENT),
   addRecentFile: (filePath, type) =>

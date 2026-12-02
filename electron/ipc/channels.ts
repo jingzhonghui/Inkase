@@ -57,10 +57,6 @@ export const IPC_CHANNELS = {
     OPEN_ASSET: 'mindmap:openAsset',
     SAVE_ASSET_AS: 'mindmap:saveAssetAs'
   },
-  DIAGRAM: {
-    /** 自托管 draw.io webapp 是否就位（渲染层据此决定挂 iframe 还是提示缺组件） */
-    INFO: 'diagram:info'
-  },
   THEME: {
     /**
      * 把应用当前主题告诉主进程，落到 `nativeTheme.themeSource`。

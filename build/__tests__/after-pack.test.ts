@@ -92,15 +92,32 @@ describe('ensurePluginBundles', () => {
     return root
   }
 
+  /** drawio 只分发包装页，45MB webapp 由 resources/drawio 提供 */
+  function makeDrawio(resourcesDir: string): string {
+    const root = path.join(resourcesDir, 'plugins', 'inkase.drawio')
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'plugin.json'), '{"id":"inkase.drawio"}')
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><div id="app"></div>')
+    fs.writeFileSync(path.join(root, 'src', 'main.js'), 'export {}')
+    return root
+  }
+
   it('插件产物齐全时通过', () => {
     const { resourcesDir } = makeAppOutDir('win32')
     makePlugin(resourcesDir)
+    makeDrawio(resourcesDir)
     expect(() => ensurePluginBundles(resourcesDir)).not.toThrow()
   })
 
   it('缺少内置插件时构建失败，消息含缺失文件路径', () => {
     const { resourcesDir } = makeAppOutDir('win32')
     expect(() => ensurePluginBundles(resourcesDir)).toThrow(/plugins[\\/]inkase\.pdf[\\/]plugin\.json/)
+  })
+
+  it('缺 drawio 包装页也失败：安装包会缺图表编辑器', () => {
+    const { resourcesDir } = makeAppOutDir('win32')
+    makePlugin(resourcesDir)
+    expect(() => ensurePluginBundles(resourcesDir)).toThrow(/inkase\.drawio/)
   })
 
   it('缺 vendor（pdf.js 没拷进去）也失败：否则装好的 PDF 插件根本起不来', () => {

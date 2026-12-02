@@ -24,9 +24,11 @@ describe('宿主 CSP', () => {
     expect(frameSources()).toContain('inkase-plugin:')
   })
 
-  it('frame-src 仍放行预览与图表协议', () => {
-    expect(frameSources()).toEqual(
-      expect.arrayContaining(['inkase-preview:', 'inkase-drawio:'])
-    )
+  it('frame-src 仍放行预览协议', () => {
+    expect(frameSources()).toEqual(expect.arrayContaining(['inkase-preview:', 'inkase-plugin:']))
+  })
+
+  it('不再放行已退役的 inkase-drawio 协议', () => {
+    expect(frameSources()).not.toContain('inkase-drawio:')
   })
 })

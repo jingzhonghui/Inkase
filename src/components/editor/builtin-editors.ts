@@ -21,7 +21,6 @@ import ImageViewer from './ImageViewer.vue'
 import PdfViewer from './PdfViewer.vue'
 
 const MindMapEditor = defineAsyncComponent(() => import('./MindMapEditor.vue'))
-const DiagramEditor = defineAsyncComponent(() => import('./DiagramEditor.vue'))
 
 /** 上一次登记返回的注销函数：重复调用时先撤旧再登新，避免注册表里堆两层 */
 const disposers: (() => void)[] = []
@@ -45,11 +44,6 @@ export function registerBuiltinEditors(): void {
       id: 'core.mindmap',
       match: (ctx) => ctx.format === 'mindmap',
       component: MindMapEditor
-    }),
-    registerEditor({
-      id: 'core.diagram',
-      match: (ctx) => ctx.format === 'diagram',
-      component: DiagramEditor
     })
   )
 }
