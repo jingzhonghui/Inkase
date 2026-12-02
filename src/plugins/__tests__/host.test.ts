@@ -114,4 +114,17 @@ describe('plugin host（插件 → 宿主的请求分发）', () => {
     const { call } = setup([])
     expect(await Promise.resolve(call('log', { level: 'info', message: 'hi' }))).toBeUndefined()
   })
+
+  it('插件传别人的 tabId 被拒绝（不能读其他标签的文档）', async () => {
+    const { call } = setup(['document:read', 'state', 'asset:read'])
+    await expect(Promise.resolve(call('document.read', { tabId: 't2' }))).rejects.toMatchObject({
+      code: 'E_PERMISSION'
+    })
+    await expect(
+      Promise.resolve(call('state.get', { tabId: 't2', key: 'x' }))
+    ).rejects.toMatchObject({ code: 'E_PERMISSION' })
+    await expect(
+      Promise.resolve(call('asset.url', { tabId: 't2', packPath: '__document__' }))
+    ).rejects.toMatchObject({ code: 'E_PERMISSION' })
+  })
 })

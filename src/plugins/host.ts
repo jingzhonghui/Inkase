@@ -82,6 +82,22 @@ function ensureCapability(
   return null
 }
 
+/**
+ * 校验并取回「本次调用针对哪个标签」。
+ *
+ * **插件只能访问自己所在的标签**。`params.tabId` 是插件自己填的，不能信：
+ * 放开就等于任何插件都能读到用户打开的其他文档，`document:read` 的授权粒度
+ * 也失去意义。这里对不一致的请求直接拒绝，而不是静默改用 `opts.tabId`
+ * （后者会让插件以为自己在读 A、实际读到 B）。
+ */
+function resolveTabId(params: Record<string, unknown>, ownTabId: string): string {
+  const requested = params.tabId
+  if (typeof requested === 'string' && requested !== ownTabId) {
+    throw { code: 'E_PERMISSION', message: '插件只能访问自己所在的标签' }
+  }
+  return ownTabId
+}
+
 export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
   const disposers: Array<() => void> = []
 
@@ -99,15 +115,15 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     )
   }
 
-  handle('document.read', ({ tabId }) => {
-    const snapshot = opts.broker.read(String(tabId ?? opts.tabId))
+  handle('document.read', (params) => {
+    const snapshot = opts.broker.read(resolveTabId(params, opts.tabId))
     if (!snapshot) throw { code: 'E_NO_TAB', message: '标签已关闭' }
     return snapshot
   })
 
   handle('document.write', (params) =>
     opts.broker.write({
-      tabId: String(params.tabId ?? opts.tabId),
+      tabId: resolveTabId(params, opts.tabId),
       content: String(params.content ?? ''),
       baseRevision: Number(params.baseRevision),
       contentHash: String(params.contentHash ?? '')
@@ -120,25 +136,29 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     return undefined
   })
 
-  handle('state.get', ({ tabId, key }) =>
-    stateBucket(opts.pluginId, String(tabId ?? opts.tabId)).get(String(key)) ?? null
+  handle('state.get', (params) =>
+    stateBucket(opts.pluginId, resolveTabId(params, opts.tabId)).get(String(params.key)) ?? null
   )
 
-  handle('state.set', ({ tabId, key, value }) => {
-    stateBucket(opts.pluginId, String(tabId ?? opts.tabId)).set(String(key), value)
+  handle('state.set', (params) => {
+    stateBucket(opts.pluginId, resolveTabId(params, opts.tabId)).set(
+      String(params.key),
+      params.value
+    )
     return undefined
   })
 
-  handle('asset.url', async ({ tabId, packPath }) => {
+  handle('asset.url', async (params) => {
+    const tabId = resolveTabId(params, opts.tabId)
     const path = opts.documentPath
     if (!path) throw { code: 'E_NOT_IMPLEMENTED', message: '当前文档没有可读取的资产根' }
-    if (packPath !== '__document__') {
+    if (params.packPath !== '__document__') {
       throw { code: 'E_NOT_IMPLEMENTED', message: 'v1 只支持读取当前文档本体' }
     }
     const name = path.split(/[\\/]/).pop() ?? ''
     const result = await opts.signAsset({
       pluginId: opts.pluginId,
-      tabId: String(tabId ?? opts.tabId),
+      tabId,
       path,
       // 单文件根：只放行这一个文件，插件无法枚举所在目录
       allow: [name]
