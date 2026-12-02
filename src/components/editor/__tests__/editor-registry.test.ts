@@ -1,0 +1,37 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { h } from 'vue'
+import { registerBuiltinEditors } from '../builtin-editors'
+import { registerEditor, resetEditorRegistry, resolveEditor } from '../editor-registry'
+
+const stub = { render: () => h('div') }
+const ctx = (fileName: string, format = 'text' as const) =>
+  ({ fileName, format, readOnly: false })
+
+describe('editor registry', () => {
+  beforeEach(() => resetEditorRegistry())
+
+  it('后注册者优先（插件覆盖内置）', () => {
+    registerEditor({ id: 'core.text', match: () => true, component: stub })
+    registerEditor({ id: 'acme.pdf', match: (c) => c.format === 'pdf', component: stub })
+    registerEditor({ id: 'acme.pdf2', match: (c) => c.format === 'pdf', component: stub })
+    expect(resolveEditor(ctx('a.pdf', 'pdf'))?.id).toBe('acme.pdf2')
+  })
+
+  it('没有匹配时返回 null，由调用方兜底文本编辑器', () => {
+    expect(resolveEditor(ctx('book.epub'))).toBeNull()
+  })
+
+  it('注销后不再参与匹配', () => {
+    const off = registerEditor({ id: 'acme.pdf', match: (c) => c.format === 'pdf', component: stub })
+    off()
+    expect(resolveEditor(ctx('a.pdf', 'pdf'))).toBeNull()
+  })
+
+  it('内置登记覆盖四种按格式渲染的编辑器', () => {
+    registerBuiltinEditors()
+    expect(resolveEditor(ctx('pic.png', 'image'))?.id).toBe('core.image')
+    expect(resolveEditor(ctx('doc.pdf', 'pdf'))?.id).toBe('core.pdf')
+    expect(resolveEditor(ctx('map.inkmind', 'mindmap'))?.id).toBe('core.mindmap')
+    expect(resolveEditor(ctx('flow.drawio', 'diagram'))?.id).toBe('core.diagram')
+  })
+})
