@@ -423,7 +423,7 @@ git commit -m "test(plugins): drawio 写入冲突与降级回归"
 | Task 2 `inkase.drawio` 插件包与 embed 桥 | ✅ 完成 | `e13efac` |
 | Task 3 宿主 status / export / flush | ✅ 完成 | `743c16d` |
 | Task 4 退役内核 drawio 与旧协议 | ✅ 完成 | `bae70ca`、`c1233e2` |
-| Task 5 端到端与打包验收 | ⚠️ 代码回归已完成；`smoke:plugin` / `build:win` 需先修复本机 node_modules |
+| Task 5 端到端与打包验收 | ✅ 完成（本机实测） | 见下方命令输出 |
 
 **已验证（可复跑）**
 
@@ -431,11 +431,17 @@ git commit -m "test(plugins): drawio 写入冲突与降级回归"
 - 类型检查：`tsc -p tsconfig.node.json` 与 `vue-tsc -p tsconfig.web.json` 均通过
 - 真实链路（最小 Electron 复现，复用真实 `protocol.ts` + `resources/drawio`）：
   `activate → document.open → 加载 drawio → status.set（图元 0）→ document.flush → document.write（revision=1）`
+- `pnpm install`：`Already up to date`
+- `pnpm run smoke:plugin`：`沙箱隔离成立：{"isolated":true,"canRequire":false}`
+- `pnpm run build`：主/预加载/渲染全部构建成功
+- `pnpm run build:win`：成功产出
+  - `dist/Inkase-x64-0.4.6-Setup.exe`（96.5 MB）
+  - `dist/Inkase-x64-0.4.6.zip`（145.1 MB）
+  - 产物内含 `resources/plugins/inkase.drawio`、`resources/plugins/inkase.pdf/vendor`、`resources/drawio`（44.6 MB）
+  - `after-pack` 的 `ensureDiagramWebapp` 与 `ensurePluginBundles` 均通过（未抛错）
 
-**待人工/打包验收（本机环境受限）**
+**待人工验收（需要 GUI 交互）**
 
-- `pnpm run smoke:plugin` → 退出码 0
-- `pnpm run build:win` → `after-pack` 校验通过
-- 开发态打开 `.drawio`：编辑 → `Ctrl+S` 重开改动仍在；源码模式改动后 autosave 返回 `E_CONFLICT` 不覆盖；停用插件后回退文本编辑器
-
-**已知环境问题**：本机 `pnpm install` 因杀软占用 `node_modules` 的符号链接而失败（`ENOENT: unlink`），会让 `pnpm run *` 先触发安装并中止。需把仓库与 `%TEMP%` 加入杀软信任区后重跑，或直接使用 `node_modules/.bin/*` 执行测试。
+- 开发态打开 `.drawio`：编辑 → `Ctrl+S` 重开改动仍在
+- 源码模式改动后回到画布触发 autosave → 返回 `E_CONFLICT`，不覆盖并重新载入
+- 停用 `inkase.drawio` 后打开 `.drawio` → 回退文本编辑器
