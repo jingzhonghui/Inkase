@@ -321,6 +321,23 @@ map.inkmind (ZIP)
 - **计数**：状态栏对图表显示「图元」而不是「字数」（`countDiagramCells` 数 `<mxCell>` 再减掉每页两个根 cell）
 - **组件缺失时**：`diagram:info` 告诉渲染层 webapp 是否就位；缺了就显示空状态而不是白屏，并按 `packaged` 分文案（开发环境给命令，打包环境只提示重装）。安装包层面这条路径本不该出现——`after-pack` 已经拦住漏打 drawio 的构建
 
+### 插件系统（`inkase-plugin://`）
+
+第五种「文档来源」，但不是第五种格式：`resources/plugins/<id>/` 下每个目录是一个插件，清单 `plugin.json` 由 `shared/plugins/manifest.ts` 校验，界面归内核（设置中心「插件」节）。**内置与第三方同构**：同一份清单、同一条发现路径、同一套 API、同一套安全校验——没有「内置走组件、第三方走 iframe」的双路径。
+
+- **清单校验是纯函数**：`parseManifest(raw, { dirName, inkaseVersion, existsMain })` 零 IO，`existsMain` 由调用方注入；`id` 必须等于目录名且形如 `publisher.name`（`^[a-z0-9]+(\.[a-z0-9-]+)+$`）。`capabilities` **允许空数组**（「必填」指字段存在，一个只渲染、不碰宿主能力的编辑器是合法的）。`engines.inkase` 只认 `>=x.y.z`，其它写法一律 `E_ENGINE_INCOMPATIBLE`——不做版本语法解释器。**内置插件的 `engines` 必须与 `package.json` 的 version 兼容**，否则用户看到的是「插件不可用」而不是「装错了」（`electron/plugins/__tests__/builtin-plugins.test.ts` 钉住了这条）。
+- **发现失败不阻断启动**：`discoverPlugins` 永远 resolve，坏清单进 `errors`；同 id 时**内置优先**（用户目录里丢一个同名插件不能顶掉随包分发的实现）。`PLUGIN.LIST` 每次调用重新扫盘，返回 `{ items, plugins }`——`items` 给管理界面（含启用状态与错误码），`plugins` 给渲染层注册表（`applyDiscoveredPlugins`）。
+- **每个插件一个 origin**：`inkase-plugin://<pluginId>/<relPath>`，`<pluginId>` 作为 host。iframe 属性固定 `sandbox="allow-scripts allow-same-origin"`；两个都给之所以安全，是因为它与宿主**跨域**（父是 `file://` 或 `http://127.0.0.1`）。这条假设由 `pnpm run smoke:plugin` 实测钉住：`{"isolated":true,"canRequire":false}`。**探针必须跑在真实 iframe 里**——塞进顶层 BrowserWindow 时 `parent` 就是自己，`isolated` 会假阴性。
+- **`resolvePluginAssetPath` 从原始 URL 串取路径**，不能用 `url.pathname`：WHATWG URL 会把 `..` 规范化掉（`/../../secret.txt` 变成 `/secret.txt`），用它校验等于没校验。空段也拒绝（`//etc/passwd` 不该被当成 `/etc/passwd`），根内包含判断兜底。
+- **CSP 由清单 `policy` 决定，插件不可覆盖**：基础串固定，只有 `connectSelf` / `wasm` 能各追加一个源；永不出现 `https:` / `*` / `'unsafe-eval'`。桥脚本走**同源外链** `/__inkase-bridge__.js`（协议层直接返回），不用内联——内联需要在 CSP 里加 nonce/hash，会让 CSP 不再是「只依赖 policy 的纯函数」。**因此插件页不能用内联 `<script>`**，这是约束也是特性（探针脚本就是被这条挡过）。
+- **资产读取靠短期 token**：`inkase-asset://asset/<token>/<packPath>`。token 放**路径**不放 host——`new URL()` 会把 host 小写化，而 base64url 大小写敏感。payload 锁 `{ pluginId, tabId, root, allow, exp }`，验证顺序「验签 → 解 JSON → 版本 → 过期」不可调换；协议层 `realpath` 之后再判一次根内（防符号链接逃逸）。`allow: ['*']` 只用于容器解包后的临时目录，单独文件用 `[<文件名>]`，所以插件**永远枚举不到工作区**。
+- **写文档只改内存**（D7）：`src/plugins/document-broker.ts` 用 `baseRevision` + `contentHash` 双校验，`write` 只调 `applyContent`（store 写内存 + 置脏），落盘永远由内核 `saveFile()` 负责。hash 复用 `hashDocumentContent`（8 位 FNV），不是设计文档里写的 SHA-256——渲染层同步可用且既有用例已锁死格式。
+- **能力校验在宿主侧，不能靠对端**：`src/plugins/host.ts` 对每个插件可调用方法先查 `METHOD_CAPABILITIES`，未声明直接 `E_PERMISSION` 且**不执行处理器**；未知方法同样拒绝（否则插件拿到的是 10s 超时而不是「方法不存在」）。`METHOD_CAPABILITIES` 共 18 条（`log` 为 `null` 表示无需声明），与设计文档 §7.4 的方法表逐条对齐。
+- **握手里程碑**：`PluginEditorHost` 挂载即建通道（卸载才能 dispose），`iframe load` → `invoke('activate')` → 成功后才发 `document.open`。5s 未握手切错误态，`PluginUnavailable` 负责「插件停用 / 未安装 / 加载失败」三种不可用态——**判据不是「解析不到编辑器」**（`.txt` 也解析不到，那是正常回退），而是「有插件认领这个格式但它现在不可用」。
+- **启用状态与插件目录分开**：`userData/plugins-state.json`（临时文件 + rename 原子写，坏文件回退默认值）。插件目录可能被整体替换，用户的选择不该跟着丢。
+- **`vendor/` 不入库**：`scripts/build-plugins.mjs` 把 `pdfjs-dist` 的 `pdf.min.mjs` / `pdf.worker.min.mjs` 拷进 `resources/plugins/inkase.pdf/vendor/`，由 `dev` / `build` / `postinstall` 自动调用（`--optional` 不阻断）。`build/after-pack.cjs` 的 `ensurePluginBundles` 会**连 vendor 一起**检查——漏了的表现是「插件一直加载中」，比缺文件更难查。
+- **v1 的边界**：`asset.url` 目前只支持单文件文档（PDF）；容器类（`.mdx` / `.inkmind`）返回 `E_NOT_IMPLEMENTED`，因为「解包临时目录」是主进程状态，这一批没打通。图片查看与 HTML 预览**留在内核**，不插件化。
+
 ### IPC 通信模式
 
 所有 IPC handler 统一返回 `{ success: boolean, data?: any, error?: string }` 格式。通道常量集中定义在 `electron/ipc/channels.ts` 中作为单一来源，preload 和主进程共享。
