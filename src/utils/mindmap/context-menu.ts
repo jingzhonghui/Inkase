@@ -60,7 +60,6 @@ export type MindMapMenuAction =
   | 'add-parent'
   | 'move-up'
   | 'move-down'
-  | 'toggle-collapse'
   | 'export-png'
   | 'export-svg'
   | 'remove'
@@ -95,11 +94,23 @@ export interface MindMapMenuChoice {
   checked: boolean
 }
 
+/**
+ * 主题的子节点列表。
+ *
+ * 声明里 `nodeObj.children` 是 `unknown`（渲染库的 `NodeObj` 有泛型，
+ * 内核这份接口刻意不绑死），所以每次读都要自己收窄一次。
+ */
+function getChildren(topic: MindMapTopicElement | null): { expanded?: boolean }[] {
+  const children = topic?.nodeObj?.children
+  if (!Array.isArray(children)) return []
+  return children as { expanded?: boolean }[]
+}
+
 /** 判断主题的所有子主题是否都已折叠（无子主题时为 false） */
 export function areAllChildrenCollapsed(topic: MindMapTopicElement | null): boolean {
-  const children = topic?.nodeObj?.children
-  if (!Array.isArray(children) || children.length === 0) return false
-  return children.every((child) => (child as { expanded?: boolean } | null)?.expanded === false)
+  const children = getChildren(topic)
+  if (children.length === 0) return false
+  return children.every((child) => child?.expanded === false)
 }
 
 /**
@@ -114,7 +125,6 @@ export function buildMindMapMenu(
   selectionCount = 1
 ): MindMapMenuItem[] {
   const hasChildren = (topic?.nodeObj?.children?.length ?? 0) > 0
-  const collapsed = topic?.nodeObj?.expanded === false
   const hasNote = typeof topic?.nodeObj?.note === 'string' && topic.nodeObj.note.length > 0
   const hasTags = Array.isArray(topic?.nodeObj?.tags) && (topic?.nodeObj?.tags?.length ?? 0) > 0
   const hasLink =
@@ -201,23 +211,9 @@ export function buildMindMapMenu(
   )
 
   /*
-   * 根主题在渲染库的 DOM 里是 `me-root > me-tpc`，没有 `me-parent` 也没有 `me-epd`，
-   * 而库的 `expandNode` 要写 `parentNode.children[1].expanded`——对它调用必崩。
-   * 语义上根主题也没有「折叠自己」这回事，它的折叠等于**折叠整张导图**，
-   * 所以文案按整张导图来写，动作走批量折叠。
+   * 折叠 / 展开**不在右键菜单里**：它改由画布节点上的 +/- 按钮承担
+   * （见插件 `canvas.ts` 的 `paintCollapseToggle`）。菜单只保留真正的结构编辑。
    */
-  items.push({
-    action: 'toggle-collapse',
-    label: isRoot
-      ? areAllChildrenCollapsed(topic)
-        ? '展开全部'
-        : '折叠全部'
-      : collapsed
-        ? '展开子主题'
-        : '折叠子主题',
-    dividerBefore: true,
-    disabled: !hasChildren
-  })
 
   /*
    * 导出整张导图为图片。

@@ -1,7 +1,7 @@
 import { ref, type Ref } from 'vue'
 import type { PdfBatchProgress, PdfSource } from '../../types/pdf'
 import type { TabInfo } from './types'
-import { requestDialog } from '../../utils/dialog'
+import { notifyError, notifyInfo, notifySuccess } from '../notification'
 import { clearPdfView, preparePdfView } from '../../utils/pdf-export'
 import { isEditableMarkdownFormat } from '../../types/mdx'
 
@@ -71,12 +71,7 @@ export function usePdf(deps: PdfDeps) {
   }
 
   async function showPdfSuccess(filePath: string): Promise<void> {
-    await requestDialog({
-      title: '导出 PDF',
-      message: 'PDF 导出成功',
-      detail: filePath,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifySuccess('PDF 导出成功', filePath)
   }
 
   async function exportTabToPdf(tabId: string): Promise<boolean> {
@@ -91,11 +86,7 @@ export function usePdf(deps: PdfDeps) {
       return outputPath !== null
     } catch (err) {
       error.value = err instanceof Error ? err.message : '导出 PDF 失败'
-      await window.electronAPI.showMessageBox({
-        type: 'error',
-        title: '导出 PDF 失败',
-        message: error.value
-      })
+      notifyError('导出 PDF 失败', error.value)
       return false
     }
   }
@@ -110,11 +101,7 @@ export function usePdf(deps: PdfDeps) {
       return outputPath !== null
     } catch (err) {
       error.value = err instanceof Error ? err.message : '导出 PDF 失败'
-      await window.electronAPI.showMessageBox({
-        type: 'error',
-        title: '导出 PDF 失败',
-        message: error.value
-      })
+      notifyError('导出 PDF 失败', error.value)
       return false
     }
   }
@@ -126,11 +113,7 @@ export function usePdf(deps: PdfDeps) {
       return false
     }
     if (listResult.data.length === 0) {
-      await window.electronAPI.showMessageBox({
-        type: 'info',
-        title: '批量导出 PDF',
-        message: '当前文件夹中没有 .md 或 .mdx 文件'
-      })
+      notifyInfo('当前文件夹中没有可导出的 .md 或 .mdx 文件')
       return false
     }
 

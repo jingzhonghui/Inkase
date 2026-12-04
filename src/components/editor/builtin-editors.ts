@@ -1,7 +1,7 @@
 /**
  * 内置编辑器登记
  *
- * 内核自带的四个「按格式」编辑器在这里登记一次，`EditorPanel` 只负责按注册表解析。
+ * 内核自带的「按格式」编辑器在这里登记一次，`EditorPanel` 只负责按注册表解析。
  * 应用启动时由 `src/main.ts` 调用 `registerBuiltinEditors()`。
  *
  * **HTML 预览没有登记，理由不是「注册表拿不到文件名」**——`EditorMatchContext` 里
@@ -12,20 +12,26 @@
  * 留在 `EditorPanel` 的分支里；这也是对计划 Task 2「登记五个内置编辑器」的
  * 有意偏离（见批次 A 的交付说明）。
  *
- * 思维导图与图表编辑器体积较大，用 `defineAsyncComponent` 按需加载——注册表存的是
- * 异步包装组件，未打开对应文档时不会加载真正的实现。
+ * 目前只剩 PDF 与图片两种：图表（`.drawio`）一直是插件 `inkase.drawio`，
+ * 思维导图也已迁到插件 `inkase.mindmap`。
  */
-import { defineAsyncComponent } from 'vue'
 import { registerEditor } from './editor-registry'
 import ImageViewer from './ImageViewer.vue'
 import PdfViewer from './PdfViewer.vue'
 
-const MindMapEditor = defineAsyncComponent(() => import('./MindMapEditor.vue'))
-
 /** 上一次登记返回的注销函数：重复调用时先撤旧再登新，避免注册表里堆两层 */
 const disposers: (() => void)[] = []
 
-/** 登记内核自带的四个格式编辑器；幂等，重复调用不会重复登记 */
+/**
+ * 登记内核自带的格式编辑器；幂等，重复调用不会重复登记。
+ *
+ * 思维导图曾经也在这里（`core.mindmap`）。它现在是内置插件 `inkase.mindmap`
+ * （`resources/plugins/inkase.mindmap/`），由 `applyDiscoveredPlugins` 登记到同一张
+ * 注册表：写操作要经过审批、资产只以 token 暴露、右键菜单走 `menu.show`——
+ * 这些约束只有走插件通道才真的成立，写在内核里等于留一条绕过它们的路。
+ * 插件被停用时 `.inkmind` 会落进 `PluginUnavailable` 的「插件停用」态，
+ * 不再回落到内核实现（半迁移的编辑器比不可用更糟）。
+ */
 export function registerBuiltinEditors(): void {
   for (const off of disposers.splice(0)) off()
 
@@ -39,11 +45,6 @@ export function registerBuiltinEditors(): void {
       id: 'core.pdf',
       match: (ctx) => ctx.format === 'pdf',
       component: PdfViewer
-    }),
-    registerEditor({
-      id: 'core.mindmap',
-      match: (ctx) => ctx.format === 'mindmap',
-      component: MindMapEditor
     })
   )
 }

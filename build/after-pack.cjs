@@ -103,7 +103,15 @@ function ensurePluginBundles(resourcesPath) {
     // drawio 包装页：webapp 本体走 resources/drawio，这三件必须随插件目录分发
     path.join('plugins', 'inkase.drawio', 'plugin.json'),
     path.join('plugins', 'inkase.drawio', 'index.html'),
-    path.join('plugins', 'inkase.drawio', 'src', 'main.js')
+    path.join('plugins', 'inkase.drawio', 'src', 'main.js'),
+    // 思维导图包装页 + 打包产物 + 渲染库运行时
+    path.join('plugins', 'inkase.mindmap', 'plugin.json'),
+    path.join('plugins', 'inkase.mindmap', 'index.html'),
+    // 缺了它就只剩一张空画布（入口是 ESM，宿主握手会直接失败）
+    path.join('plugins', 'inkase.mindmap', 'web', 'dist', 'main.js'),
+    // 渲染库由 IIFE 经典脚本提供，缺了插件会停在「mind-elixir 未加载」
+    path.join('plugins', 'inkase.mindmap', 'vendor', 'mind-elixir', 'MindElixir.iife.js'),
+    path.join('plugins', 'inkase.mindmap', 'vendor', 'mind-elixir', 'MindElixir.css')
   ]
 
   for (const relative of required) {

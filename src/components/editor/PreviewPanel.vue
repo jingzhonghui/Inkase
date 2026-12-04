@@ -5,7 +5,7 @@ import { useThemeStore } from '../../stores/theme'
 import { renderMarkdown } from '../../utils/markdown'
 import { getHighlighter, type Highlighter } from '../../utils/shiki'
 import { normalizeCodeLanguage } from '../../utils/code-languages'
-import { requestDialog } from '../../utils/dialog'
+import { notifyError } from '../../stores/notification'
 import { useEditorFontZoom } from '../../composables/useEditorFontZoom'
 import { restoreScroll, scrollRestoreTarget, scrollTargetForViewportOffset } from '../../utils/editor-scroll'
 import Tooltip from '../common/Tooltip.vue'
@@ -311,11 +311,7 @@ function handleLinkClick(event: MouseEvent): void {
     if (result.success && result.data) {
       fileStore.openFile(result.data, { addToRecent: true })
     } else if (result.error && !result.data) {
-      requestDialog({
-        title: '无法打开链接',
-        message: result.error,
-        buttons: [{ label: '确定', value: 0, primary: true }]
-      })
+      notifyError('无法打开链接', result.error)
     }
   })
 }

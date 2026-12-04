@@ -1,18 +1,12 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi } from 'vitest'
-import { createPluginHost, resetPluginState } from '../host'
+import { createPluginHost, resetPluginState, type CreatePluginHostOptions, type SignAssetInput } from '../host'
 import { createDocumentBroker } from '../document-broker'
 
 function setup(
   capabilities: string[] = [],
-  extra: {
-    onOutline?: (items: Array<{ level: number; text: string; page: number | null }>) => void
-    onOutlineActive?: (page: number) => void
-    onZoom?: (scale: number) => void
-    onStatus?: (items: Array<{ id: string; label: string; value: string | number }>) => void
-    exportImage?: (input: { dataUrl: string; format: 'png' | 'svg' }) => Promise<unknown>
-  } = {}
+  extra: Partial<CreatePluginHostOptions> = {}
 ) {
   const posts: unknown[] = []
   const handlers = new Map<string, (params: unknown) => unknown>()
@@ -38,12 +32,12 @@ function setup(
     }
   })
 
-  const signAsset = vi.fn(async (input: { pluginId: string; tabId: string; path: string }) => ({
+  const signAsset = vi.fn(async (input: SignAssetInput) => ({
     success: true,
     data: { url: `inkase-asset://asset/tok/${input.tabId}` }
   }))
 
-  const host = createPluginHost({
+  const options: CreatePluginHostOptions = {
     channel: channel as never,
     pluginId: 'acme.pdf',
     tabId: 't1',
@@ -52,7 +46,8 @@ function setup(
     documentPath: 'C:/docs/a.pdf',
     signAsset,
     ...extra
-  })
+  }
+  const host = createPluginHost(options)
 
   const call = (method: string, params: unknown) => {
     const handler = handlers.get(method)
@@ -60,7 +55,7 @@ function setup(
     return handler(params)
   }
 
-  return { host, call, handlers, signAsset, broker, posts, channel }
+  return { host, call, handlers, signAsset, broker, posts, channel, options }
 }
 
 describe('plugin host（插件 → 宿主的请求分发）', () => {
@@ -166,6 +161,17 @@ describe('plugin host（插件 → 宿主的请求分发）', () => {
     expect(onZoom).toHaveBeenCalledWith(1.75)
   })
 
+  it('openSearch 走 search.open；插件不认识时静默失败', async () => {
+    const { host, channel } = setup()
+    channel.invoke.mockResolvedValueOnce(undefined)
+    await host.openSearch()
+    expect(channel.invoke).toHaveBeenCalledWith('search.open', { tabId: 't1' })
+
+    // 插件没实现这条方法：不该把异常冒到内核菜单
+    channel.invoke.mockRejectedValueOnce({ code: 'E_TIMEOUT' })
+    await expect(host.openSearch()).resolves.toBeUndefined()
+  })
+
   it('status.set 清洗后交给宿主，export.image 校验后转发', async () => {
     const onStatus = vi.fn()
     const exportImage = vi.fn(async () => ({ success: true }))
@@ -195,10 +201,63 @@ describe('plugin host（插件 → 宿主的请求分发）', () => {
     )
   })
 
+  it('ui.notify 收敛 kind 与文案后交给宿主，空文案丢弃', async () => {
+    const onNotify = vi.fn()
+    const { call } = setup(['ui:status'], { onNotify })
+
+    await Promise.resolve(
+      call('ui.notify', { tabId: 't1', kind: 'error', message: '  插入图片失败  ', detail: ' path.isAbsolute is not a function ' })
+    )
+    expect(onNotify).toHaveBeenCalledWith({
+      kind: 'error',
+      message: '插入图片失败',
+      detail: 'path.isAbsolute is not a function'
+    })
+
+    onNotify.mockClear()
+    await Promise.resolve(call('ui.notify', { tabId: 't1', kind: 'weird', message: '普通提示' }))
+    expect(onNotify).toHaveBeenCalledWith({ kind: 'info', message: '普通提示' })
+
+    onNotify.mockClear()
+    await Promise.resolve(call('ui.notify', { tabId: 't1', kind: 'error', message: '   ' }))
+    expect(onNotify).not.toHaveBeenCalled()
+  })
+
   it('flush 向插件发 document.flush（30s 超时）', async () => {
     const { host, channel } = setup(['document:write'])
     await host.flush()
     expect(channel.invoke).toHaveBeenCalledWith('document.flush', {}, 30000)
+  })
+
+  it('buildExportImage 反向请求插件出图，带 mode=build，只收 data URL', async () => {
+    const { host, channel } = setup(['export:write'])
+    channel.invoke.mockResolvedValue({
+      dataUrl: 'data:image/png;base64,AA',
+      format: 'png'
+    })
+
+    const result = await host.buildExportImage('png')
+
+    expect(channel.invoke).toHaveBeenCalledWith(
+      'export.image',
+      { tabId: 't1', format: 'png', mode: 'build' },
+      30000
+    )
+    expect(result).toEqual({ dataUrl: 'data:image/png;base64,AA', format: 'png' })
+  })
+
+  it('buildExportImage 在插件未声明 export:write 时直接返回 null，不发请求', async () => {
+    const { host, channel } = setup(['document:read'])
+
+    expect(await host.buildExportImage('svg')).toBeNull()
+    expect(channel.invoke).not.toHaveBeenCalled()
+  })
+
+  it('buildExportImage 对插件回的非图片数据返回 null', async () => {
+    const { host, channel } = setup(['export:write'])
+    channel.invoke.mockResolvedValue({ dataUrl: 'not-an-image', format: 'png' })
+
+    expect(await host.buildExportImage('png')).toBeNull()
   })
 
   it('没有文档路径时 asset.url 明确报错，不返回坏 URL', async () => {
@@ -224,5 +283,146 @@ describe('plugin host（插件 → 宿主的请求分发）', () => {
     await expect(
       Promise.resolve(call('asset.url', { tabId: 't2', packPath: '__document__' }))
     ).rejects.toMatchObject({ code: 'E_PERMISSION' })
+  })
+})
+
+/* ------------------------------ 容器资产 ------------------------------ */
+
+const inkmap = {
+  'map.json': '/tmp/inkmind-1/map.json',
+  'assets/images/a.png': '/tmp/inkmind-1/assets/images/a.png',
+  'assets/files/方案.pdf': '/tmp/inkmind-1/assets/files/方案.pdf'
+}
+
+function containerSetup(
+  capabilities: string[] = ['asset:read', 'asset:write'],
+  assetMap: Record<string, string> | null = inkmap
+) {
+  const api = {
+    add: vi.fn(async () => ({
+      ok: true as const,
+      data: { src: 'assets/images/new.png', name: 'new.png', size: 12, mime: 'image/png' }
+    })),
+    remove: vi.fn(async () => ({ ok: true as const })),
+    saveAs: vi.fn(async () => ({ ok: true as const, path: 'C:/out/x.png' })),
+    openExternal: vi.fn(async () => ({ ok: true as const }))
+  }
+  const ctx = setup(capabilities, {
+    pluginId: 'inkase.mindmap',
+    documentPath: 'C:/docs/map.inkmind',
+    containerAssets: { assetMap },
+    containerApi: api
+  })
+  return { ...ctx, api }
+}
+
+describe('plugin host · 容器资产', () => {
+  it('asset.url 按包内路径签容器根 token', async () => {
+    const { call, signAsset } = containerSetup()
+    const result = await Promise.resolve(
+      call('asset.url', { tabId: 't1', packPath: 'assets/images/a.png' })
+    )
+    expect(result).toEqual({ url: 'inkase-asset://asset/tok/t1' })
+    expect(signAsset).toHaveBeenCalledWith({
+      pluginId: 'inkase.mindmap',
+      tabId: 't1',
+      root: '/tmp/inkmind-1',
+      allow: ['assets/images/a.png'],
+      entry: 'assets/images/a.png'
+    })
+  })
+
+  it('asset.url 拒绝 map.json、../ 与绝对路径', async () => {
+    const { call } = containerSetup()
+    for (const packPath of ['map.json', '../secret.txt', '/etc/passwd', 42]) {
+      await expect(
+        Promise.resolve(call('asset.url', { tabId: 't1', packPath }))
+      ).rejects.toMatchObject({ code: 'E_BAD_REQUEST' })
+    }
+  })
+
+  it('未保存的导图所有资产方法都报 E_NOT_SAVED', async () => {
+    const { call } = containerSetup(['asset:read', 'asset:write'], null)
+    await expect(
+      Promise.resolve(call('asset.url', { tabId: 't1', packPath: 'assets/images/a.png' }))
+    ).rejects.toMatchObject({ code: 'E_NOT_SAVED' })
+    await expect(Promise.resolve(call('asset.list', { tabId: 't1' }))).rejects.toMatchObject({
+      code: 'E_NOT_SAVED'
+    })
+    await expect(Promise.resolve(call('asset.add', { tabId: 't1', kind: 'image' }))).rejects.toMatchObject(
+      { code: 'E_NOT_SAVED' }
+    )
+  })
+
+  it('asset.list 只列 assets/ 下条目，可按类型过滤', async () => {
+    const { call } = containerSetup()
+    expect(await Promise.resolve(call('asset.list', { tabId: 't1' }))).toEqual([
+      { src: 'assets/images/a.png', name: 'a.png', kind: 'image' },
+      { src: 'assets/files/方案.pdf', name: '方案.pdf', kind: 'file' }
+    ])
+    expect(await Promise.resolve(call('asset.list', { tabId: 't1', kind: 'file' }))).toEqual([
+      { src: 'assets/files/方案.pdf', name: '方案.pdf', kind: 'file' }
+    ])
+  })
+
+  it('asset.add 回给插件的只有包内路径，不含绝对路径', async () => {
+    const { call, api } = containerSetup()
+    const result = await Promise.resolve(call('asset.add', { tabId: 't1', kind: 'image' }))
+    expect(result).toEqual({
+      src: 'assets/images/new.png',
+      name: 'new.png',
+      size: 12,
+      mime: 'image/png'
+    })
+    expect(JSON.stringify(result)).not.toContain('/tmp/')
+    expect(api.add).toHaveBeenCalledWith({
+      pluginId: 'inkase.mindmap',
+      tabId: 't1',
+      documentPath: 'C:/docs/map.inkmind',
+      kind: 'image'
+    })
+  })
+
+  it('asset.remove 只接受 assets/ 下的包内路径', async () => {
+    const { call, api } = containerSetup()
+    await expect(
+      Promise.resolve(call('asset.remove', { tabId: 't1', packPath: 'map.json' }))
+    ).rejects.toMatchObject({ code: 'E_BAD_REQUEST' })
+    expect(api.remove).not.toHaveBeenCalled()
+
+    await Promise.resolve(call('asset.remove', { tabId: 't1', packPath: 'assets/images/a.png' }))
+    expect(api.remove).toHaveBeenCalledWith({
+      documentPath: 'C:/docs/map.inkmind',
+      packPath: 'assets/images/a.png'
+    })
+  })
+
+  it('asset.saveAs 取消时回 canceled，不报错', async () => {
+    const { call, api } = containerSetup()
+    api.saveAs.mockResolvedValueOnce({ ok: true, path: null })
+    expect(
+      await Promise.resolve(
+        call('asset.saveAs', { tabId: 't1', packPath: 'assets/files/方案.pdf' })
+      )
+    ).toEqual({ canceled: true })
+  })
+
+  it('asset.openExternal 转发包内路径', async () => {
+    const { call, api } = containerSetup()
+    await Promise.resolve(
+      call('asset.openExternal', { tabId: 't1', packPath: 'assets/files/方案.pdf' })
+    )
+    expect(api.openExternal).toHaveBeenCalledWith({
+      documentPath: 'C:/docs/map.inkmind',
+      packPath: 'assets/files/方案.pdf'
+    })
+  })
+
+  it('未声明 asset:write 时 asset.add 直接 E_PERMISSION 且不执行', async () => {
+    const { call, api } = containerSetup(['asset:read'])
+    await expect(
+      Promise.resolve(call('asset.add', { tabId: 't1', kind: 'image' }))
+    ).rejects.toMatchObject({ code: 'E_PERMISSION' })
+    expect(api.add).not.toHaveBeenCalled()
   })
 })

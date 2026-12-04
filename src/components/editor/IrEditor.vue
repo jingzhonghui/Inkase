@@ -837,12 +837,8 @@ function handleInternalAnchorClick(view: EditorView, event: MouseEvent): boolean
       fileStore.openFile(result.data, { addToRecent: true })
     } else if (result.error && !result.data) {
       if (!href.startsWith('http://') && !href.startsWith('https://')) {
-        import('../../utils/dialog').then(({ requestDialog }) => {
-          requestDialog({
-            title: '无法打开链接',
-            message: result.error || '无法打开链接',
-            buttons: [{ label: '确定', value: 0, primary: true }]
-          })
+        import('../../stores/notification').then(({ notifyError }) => {
+          notifyError('无法打开链接', result.error || '无法打开链接')
         })
       }
     }

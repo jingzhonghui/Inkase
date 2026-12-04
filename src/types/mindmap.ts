@@ -29,6 +29,14 @@ export {
 export type MindMapNodeDirection = 'left' | 'right'
 
 /**
+ * 导图导出的图片格式。
+ *
+ * 定义在这里而不是某个工具模块里：发起方是 store（菜单栏「导出 → PNG / SVG」），
+ * 真正出图的是插件 `inkase.mindmap`（通过宿主反向请求），两边只共享这一个名字。
+ */
+export type MindMapImageFormat = 'png' | 'svg'
+
+/**
  * 控制条可切换的结构方向。
  * `down`（向下生长的组织结构图）只在文件里出现，暂不提供切换入口。
  */

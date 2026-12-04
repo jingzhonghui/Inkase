@@ -264,7 +264,9 @@ export function registerMdxHandlers(): void {
             isNew: false,
             largeFileWarning,
             // 包里图片/附件的落点，渲染层据此拼可加载 URL
-            assetMap: archive.assetMap
+            assetMap: archive.assetMap,
+            // 解压目录：assetMap 为空（还没插过资源）时也要能插入第一张图
+            assetRoot: archive.tempDir
           }
         }
       }
@@ -539,7 +541,7 @@ export function registerMdxHandlers(): void {
           }
           registerTempDir(targetPath, tempDir)
           if (addToRecent) addRecent(targetPath)
-          return { success: true, data: targetPath, assetMap }
+          return { success: true, data: targetPath, assetMap, assetRoot: tempDir }
         }
 
         const saveResult = await saveMdx(targetPath, document, assetsData)

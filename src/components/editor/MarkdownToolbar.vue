@@ -31,6 +31,7 @@ import {
 } from '@tabler/icons-vue'
 import { useListboxMenu } from '../../composables/useListboxMenu'
 import { useFileStore } from '../../stores/file'
+import { notifyError } from '../../stores/notification'
 import {
   EDITOR_FORMAT_STATE_EVENT,
   EMPTY_EDITOR_FORMAT_STATE,
@@ -161,11 +162,7 @@ async function insertImage(): Promise<void> {
   if (!file) return
   const result = await fileStore.addImage(file)
   if (!result.success || !result.path) {
-    await window.electronAPI?.showMessageBox({
-      type: 'error',
-      title: '插入图片失败',
-      message: result.error || '无法把图片加入当前文档。'
-    })
+    notifyError('插入图片失败', result.error || '无法把图片加入当前文档。')
     return
   }
   window.dispatchEvent(

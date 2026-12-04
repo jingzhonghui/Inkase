@@ -53,6 +53,13 @@ export interface TabInfo {
    * 只对 format='mindmap' 有意义，关闭标签即失效。
    */
   mindMapAssets?: Record<string, string>
+  /**
+   * 思维导图容器的解压目录（绝对路径）。
+   *
+   * `mindMapAssets` 只能表示「包里已有哪些资源」；刚保存、还没插过任何东西的
+   * `.inkmind` 这张表是空的，只看它会以为文档没保存，从而拒绝插入第一张图片。
+   */
+  mindMapAssetRoot?: string
   /** 上次阅读位置（切换标签页/编辑模式时保存、切回时恢复；关闭标签即丢弃） */
   savedEditorPosition?: {
     /** 滚动容器纵向偏移 */

@@ -59,6 +59,24 @@ function setStatus(text) {
   statusEl.hidden = !text
 }
 
+/**
+ * 告知类消息统一上报宿主 Toast（`ui.notify`，复用 `ui:status` 能力）。
+ *
+ * 插件是跨域 iframe，画不了宿主组件；加载失败也不能只写给本地状态层——
+ * 宿主握手成功后不会再切到错误页，那些字只有一直盖在画布上才看得见。
+ */
+function notifyHost(kind, message, detail) {
+  const text = String(message || '').trim()
+  if (!text) return
+  void window.inkase.request('ui.notify', { kind, message: text, detail }).catch((error) => {
+    console.warn('[drawio] 通知上报失败', error)
+  })
+}
+
+function describeError(error, fallback) {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
 function post(payload) {
   frame.contentWindow?.postMessage(JSON.stringify(payload), '*')
 }
@@ -263,7 +281,9 @@ async function openDocument(payload) {
     setStatus('')
     reportStatus(xml)
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : '图表加载失败')
+    // 失败交给宿主 Toast（握手已完成，宿主不会切错误页，本地状态层写一行也留不住）
+    setStatus('')
+    notifyHost('error', '图表加载失败', describeError(error, '无法读取该图表文件'))
     throw error
   }
 }
@@ -285,6 +305,7 @@ async function exportImage(format) {
     })
   } catch (error) {
     console.warn('[drawio] 导出失败', error)
+    notifyHost('error', '导出图表失败', describeError(error, '请稍后重试'))
   }
 }
 

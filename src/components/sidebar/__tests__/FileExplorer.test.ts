@@ -11,6 +11,7 @@ import { useFileStore } from '../../../stores/file'
 import type { FileTreeNode, TabInfo } from '../../../stores/file/types'
 import { validateWindowsFolderName, validateWindowsFileName } from '../../../utils/windows-filename'
 import { cancelDialogRequest } from '../../../utils/dialog'
+import { clearNotifications, notifications } from '../../../stores/notification'
 import { cancelPrompt } from '../../../utils/prompt'
 
 function makeDir(path: string, name: string, children: FileTreeNode[] = []): FileTreeNode {
@@ -94,6 +95,7 @@ function mountExplorerWithDialogs(
 afterEach(() => {
   cancelPrompt()
   cancelDialogRequest()
+  clearNotifications()
   while (mountedHosts.length > 0) mountedHosts.pop()?.unmount()
   document.body.innerHTML = ''
 })
@@ -604,8 +606,9 @@ describe('FileExplorer Delete 键删除', () => {
     await nextTick()
     await nextTick()
 
-    expect(document.body.querySelector('.dialog-title')?.textContent).toContain('删除失败')
-    expect(document.body.querySelector('.dialog-message')?.textContent).toContain('回收站')
+    const toast = notifications.items.find((item) => item.message === '删除失败')
+    expect(toast).toBeTruthy()
+    expect(toast?.detail).toContain('回收站')
   })
 })
 

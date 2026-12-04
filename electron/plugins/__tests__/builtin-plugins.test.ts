@@ -154,3 +154,72 @@ describe('内置 drawio 插件', () => {
     expect(js).toContain("request('document.read'")
   })
 })
+
+describe('内置思维导图插件', () => {
+  const MINDMAP_DIR = join(ROOT, 'resources', 'plugins', 'inkase.mindmap')
+
+  function mindmapRead(rel: string): string {
+    return readFileSync(join(MINDMAP_DIR, rel), 'utf-8')
+  }
+
+  it('清单通过校验：认领 *.inkmind，并声明画布需要的全部能力', () => {
+    const result = parseManifest(mindmapRead('plugin.json'), {
+      dirName: 'inkase.mindmap',
+      inkaseVersion: APP_VERSION,
+      existsMain: (rel) => existsSync(join(MINDMAP_DIR, rel))
+    })
+    expect(result).toMatchObject({ ok: true })
+    if (!result.ok) return
+    expect(result.manifest.capabilities).toEqual(
+      expect.arrayContaining([
+        'document:read',
+        'document:write',
+        'asset:read',
+        'asset:write',
+        'state',
+        'ui:menu',
+        'ui:status',
+        'clipboard:write',
+        'network:external',
+        'fs:user-pick',
+        'export:write'
+      ])
+    )
+    expect(result.manifest.contributes.customEditors?.[0]?.selector).toEqual([
+      { filenamePattern: '*.inkmind' }
+    ])
+  })
+
+  it('包装页只放容器与入口脚本：mind-elixir 走同源 vendor，桥脚本由宿主注入', () => {
+    const html = mindmapRead('index.html')
+    expect(html).toContain('id="canvas"')
+    expect(html).toContain('./web/dist/main.js')
+    // IIFE 版把类挂到 window.MindElixir，插件 CSP 没有 unsafe-eval，不能用 Vue
+    expect(html).toContain('../vendor/mind-elixir/MindElixir.iife.js')
+    expect(html).toContain('../vendor/mind-elixir/MindElixir.css')
+    // 桥脚本由宿主注入，插件自己不该再引一份
+    expect(html).not.toContain('__inkase-bridge__')
+    // 插件页不能用内联脚本（CSP 只给同源外链）
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/i)
+  })
+
+  it('入口模块完成握手，并把去抖落盘/冲刷/计数/导出接上宿主通道', () => {
+    const js = mindmapRead('web/src/main.ts')
+    expect(js).toContain('onActivate')
+    expect(js).toContain("handle('document.open'")
+    expect(js).toContain("handle('document.flush'")
+    expect(js).toContain("request('status.set'")
+    expect(js).toContain("request('export.image'")
+    // 保存前冲刷复用宿主登记表：导出期间不能把旧模型写进文件
+    expect(js).toContain('exportMindMapImage')
+  })
+
+  it('构建脚本负责把 mind-elixir 拷进 vendor/ 并把 web/src 打成单文件 ESM', () => {
+    const script = readFileSync(join(ROOT, 'scripts', 'build-plugins.mjs'), 'utf-8')
+    expect(script).toContain('inkase.mindmap')
+    expect(script).toContain('MindElixir.iife.js')
+    expect(script).toContain('web/dist/main.js')
+    // 插件侧只允许 ESM（iframe 的 <script type="module">），不能打成 IIFE
+    expect(script).toContain("format: 'esm'")
+  })
+})

@@ -52,6 +52,8 @@ export const METHOD_CAPABILITIES: Record<string, PluginCapability | null> = {
   // UI
   'menu.show': 'ui:menu',
   'status.set': 'ui:status',
+  // 弹一条全局通知（Toast）：错误/警告/成功/信息；与状态栏指标共用 ui:status 能力
+  'ui.notify': 'ui:status',
   // 缩放读数：只是一个数字，不涉及用户数据，无需声明能力
   'zoom.set': null,
   // 侧栏大纲（PDF 目录）：发布条目 + 同步当前高亮

@@ -63,6 +63,8 @@ resources/drawio/
 
 # 内置插件的第三方运行时（由 scripts/build-plugins.mjs 从 node_modules 拷贝，不入库）
 resources/plugins/*/vendor/
+# 插件入口的打包产物（esbuild 从 resources/plugins/*/web/src 生成，不入库）
+resources/plugins/*/web/dist/
 
 # 教程 PDF 生成工具与截图（本地保留，不入库）
 scripts/build-guide.py

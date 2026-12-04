@@ -30,6 +30,7 @@ import {
   type CommandId
 } from '../../shortcuts/registry'
 import { dialogState, requestDialog } from '../../utils/dialog'
+import { notifyError, notifyInfo } from '../../stores/notification'
 import { isPromptOpen } from '../../utils/prompt'
 import { resolveViewLabel } from '../../utils/view-label'
 import SyncPanel from './SyncPanel.vue'
@@ -85,11 +86,7 @@ function openOfficialSite(): void {
 /** 快速打开文件（Ctrl+P）：未打开文件夹时给出提示 */
 async function openQuickOpen(): Promise<void> {
   if (!fileStore.openedFolderPath) {
-    await requestDialog({
-      title: '快速打开文件',
-      message: '请先打开文件夹后再搜索文件',
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyInfo('请先打开文件夹后再搜索文件')
     return
   }
   quickOpenVisible.value = true
@@ -552,11 +549,7 @@ async function exportBatchPdf(): Promise<void> {
 async function exportMindMapImage(format: 'png' | 'svg'): Promise<void> {
   const ok = await fileStore.exportMindMapImage(format)
   if (!ok && fileStore.error) {
-    await requestDialog({
-      title: '导出失败',
-      message: fileStore.error,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError('导出失败', fileStore.error)
   }
 }
 
@@ -704,17 +697,9 @@ async function runMenuItem(item: MenuItem): Promise<void> {
         }
         const result = await updateStore.check()
         if (result === 'not-available') {
-          await window.electronAPI.showMessageBox({
-            type: 'info',
-            title: '检查更新',
-            message: '当前已是最新版本'
-          })
+          notifyInfo('当前已是最新版本')
         } else if (result === 'error') {
-          await window.electronAPI.showMessageBox({
-            type: 'error',
-            title: '检查更新失败',
-            message: updateStore.errorMessage || '检查更新失败'
-          })
+          notifyError('检查更新失败', updateStore.errorMessage || undefined)
         }
         // available 时由 UpdateDialog 自动弹出
       }
@@ -724,29 +709,17 @@ async function runMenuItem(item: MenuItem): Promise<void> {
         try {
           const result = await window.electronAPI.getUserGuidePath()
           if (!result.success || !result.data) {
-            await window.electronAPI.showMessageBox({
-              type: 'error',
-              title: '打开使用教程失败',
-              message: result.error || '内置使用教程不存在。'
-            })
+            notifyError('打开使用教程失败', result.error || '内置使用教程不存在。')
             break
           }
           // 使用内置 PDF 查看器打开教程
           const opened = await fileStore.openFile(result.data, { addToRecent: false })
           if (!opened && fileStore.error) {
-            await window.electronAPI.showMessageBox({
-              type: 'error',
-              title: '打开使用教程失败',
-              message: fileStore.error
-            })
+            notifyError('打开使用教程失败', fileStore.error)
           }
         } catch (error) {
           const details = error instanceof Error ? error.message : String(error)
-          await window.electronAPI.showMessageBox({
-            type: 'error',
-            title: '打开使用教程失败',
-            message: `无法打开内置使用教程：${details}`
-          })
+          notifyError('打开使用教程失败', `无法打开内置使用教程：${details}`)
         }
       }
       break

@@ -915,7 +915,7 @@
           ? 'light' : 'dark';
       }
       if (applyTheme) applyTheme(next);
-      try { localStorage.setItem('inkase-theme', next); } catch (err) { /* 隐私模式忽略 */ }
+      try { localStorage.setItem('inkase-theme', next); } catch { /* 隐私模式忽略 */ }
       markTheme(name);
       toast(T.shell.themed);
     }

@@ -1,13 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useFileStore } from '../file'
+import { useFileStore, type PluginExportImageRequest } from '../file'
 import { MINDMAP_EXTENSION, MINDMAP_FILE_SCHEMA } from '../../types/mindmap'
 import { parseMindMap } from '../../utils/mindmap/schema'
 import { isEditableTextFormat, isMindMapFormat } from '../../types/mdx'
-import {
-  registerMindMapImageBuilder,
-  resetMindMapImageBuilder
-} from '../../utils/mindmap/export-bridge'
 
 vi.mock('../../utils/dialog', () => ({
   dialogState: { visible: false, title: '', message: '', detail: '', buttons: [] },
@@ -250,18 +246,37 @@ describe('file store · 思维导图', () => {
 
 describe('file store · 思维导图图片导出', () => {
   let electronAPI: ReturnType<typeof createMockElectronAPI>
+  let listeners: Array<(event: Event) => void>
 
-  const image = {
-    format: 'png' as const,
-    width: 640,
-    height: 480,
-    bytes: new Uint8Array([137, 80, 78, 71])
+  /** 1×1 像素 PNG 的 base64；只要前缀与实际载荷长度对得上就够用 */
+  const PNG_BASE64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const PNG_BYTES = Uint8Array.from(atob(PNG_BASE64), (ch) => ch.charCodeAt(0))
+
+  /** 装一个假的「插件编辑器」：收到请求就把 dataUrl 填回去 */
+  function installResponder(
+    respond: (detail: PluginExportImageRequest) => void
+  ): void {
+    listeners.push((event) => respond((event as CustomEvent<PluginExportImageRequest>).detail))
   }
 
   beforeEach(() => {
     setActivePinia(createPinia())
     electronAPI = createMockElectronAPI()
-    vi.stubGlobal('window', { electronAPI })
+    listeners = []
+    vi.stubGlobal('window', {
+      electronAPI,
+      addEventListener: vi.fn((_type: string, handler: (event: Event) => void) => {
+        listeners.push(handler)
+      }),
+      removeEventListener: vi.fn((_type: string, handler: (event: Event) => void) => {
+        listeners = listeners.filter((item) => item !== handler)
+      }),
+      dispatchEvent: vi.fn((event: Event) => {
+        for (const handler of [...listeners]) handler(event)
+        return true
+      })
+    })
     const ls = new Map<string, string>()
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((k: string) => ls.get(k) ?? null),
@@ -276,35 +291,43 @@ describe('file store · 思维导图图片导出', () => {
   })
 
   afterEach(() => {
-    resetMindMapImageBuilder()
     vi.unstubAllGlobals()
     vi.clearAllMocks()
   })
 
-  it('把构建器产出的字节交给主进程，并按文件名去掉扩展名', async () => {
+  it('把插件出图的字节交给主进程，并按文件名去掉扩展名', async () => {
     const store = useFileStore()
     await store.newMindMap()
-    const builder = vi.fn(async () => image)
-    registerMindMapImageBuilder(builder)
+    installResponder((detail) => {
+      detail.result = { dataUrl: `data:image/png;base64,${PNG_BASE64}`, format: 'png' }
+    })
 
     const ok = await store.exportMindMapImage('png')
 
     expect(ok).toBe(true)
-    expect(builder).toHaveBeenCalledWith('png')
     expect(electronAPI.exportMindMapImage).toHaveBeenCalledWith(
       '未命名思维导图',
       'png',
-      image.bytes
+      PNG_BYTES
     )
     // 导出是快照，不改标签状态
     expect(store.activeTab.fileInfo?.format).toBe('mindmap')
     expect(store.isLoading).toBe(false)
   })
 
-  it('SVG 走同一条链路，只是格式不同', async () => {
+  it('菜单栏导出会等待插件异步出图（结果挂在 detail.pending 上）', async () => {
     const store = useFileStore()
     await store.newMindMap()
-    registerMindMapImageBuilder(async () => ({ ...image, format: 'svg' }))
+    installResponder((detail) => {
+      // 与真实 PluginEditorHost 一致：跨 iframe 的往返是异步的，必须挂在 pending 上
+      detail.pending = (async () => {
+        await Promise.resolve()
+        detail.result = {
+          dataUrl: `data:image/svg+xml;base64,${btoa('<svg/>')}`,
+          format: 'svg'
+        }
+      })()
+    })
 
     const ok = await store.exportMindMapImage('svg')
 
@@ -312,14 +335,52 @@ describe('file store · 思维导图图片导出', () => {
     expect(electronAPI.exportMindMapImage).toHaveBeenCalledWith(
       '未命名思维导图',
       'svg',
-      image.bytes
+      new TextEncoder().encode('<svg/>')
+    )
+  })
+
+  it('插件出图失败时把它的原因显示出来，而不是「还没准备好」', async () => {
+    const store = useFileStore()
+    await store.newMindMap()
+    installResponder((detail) => {
+      detail.pending = (async () => {
+        detail.error = '画布还没有可导出的内容（E_SCRIPT）'
+      })()
+    })
+
+    const ok = await store.exportMindMapImage('png')
+
+    expect(ok).toBe(false)
+    expect(store.error).toBe('画布还没有可导出的内容（E_SCRIPT）')
+    expect(electronAPI.exportMindMapImage).not.toHaveBeenCalled()
+  })
+
+  it('请求里带上当前标签与格式，插件按同一 tabId 回报才被采纳', async () => {
+    const store = useFileStore()
+    await store.newMindMap()
+    let tabId = ''
+    installResponder((detail) => {
+      tabId = detail.tabId
+      detail.result = { dataUrl: `data:image/svg+xml;base64,${PNG_BASE64}`, format: 'svg' }
+    })
+
+    const ok = await store.exportMindMapImage('svg')
+
+    expect(ok).toBe(true)
+    expect(tabId).toBe(store.activeTab.id)
+    expect(electronAPI.exportMindMapImage).toHaveBeenCalledWith(
+      '未命名思维导图',
+      'svg',
+      PNG_BYTES
     )
   })
 
   it('用户取消时不算失败，也不写错误提示', async () => {
     const store = useFileStore()
     await store.newMindMap()
-    registerMindMapImageBuilder(async () => image)
+    installResponder((detail) => {
+      detail.result = { dataUrl: `data:image/png;base64,${PNG_BASE64}`, format: 'png' }
+    })
     electronAPI.exportMindMapImage.mockResolvedValue({ success: false, error: '用户取消' })
 
     const ok = await store.exportMindMapImage('png')
@@ -328,7 +389,7 @@ describe('file store · 思维导图图片导出', () => {
     expect(store.error).toBeNull()
   })
 
-  it('没有画布（未登记构建器）时提示稍后重试', async () => {
+  it('没有插件接单（编辑器未就绪）时提示稍后重试', async () => {
     const store = useFileStore()
     await store.newMindMap()
 
@@ -344,7 +405,9 @@ describe('file store · 思维导图图片导出', () => {
     await store.newMindMap()
     // 模拟普通文档标签
     store.activeTab.fileInfo!.format = 'md'
-    registerMindMapImageBuilder(async () => image)
+    installResponder((detail) => {
+      detail.result = { dataUrl: `data:image/png;base64,${PNG_BASE64}`, format: 'png' }
+    })
 
     const ok = await store.exportMindMapImage('png')
 
@@ -353,24 +416,27 @@ describe('file store · 思维导图图片导出', () => {
     expect(electronAPI.exportMindMapImage).not.toHaveBeenCalled()
   })
 
-  it('构建器抛错时把原因写进 error', async () => {
+  it('插件给了无效的 data URL 时明确报错，不去调用保存框', async () => {
     const store = useFileStore()
     await store.newMindMap()
-    registerMindMapImageBuilder(async () => {
-      throw new Error('画布还没有可导出的内容')
+    installResponder((detail) => {
+      detail.result = { dataUrl: 'not-a-data-url', format: 'png' }
     })
 
     const ok = await store.exportMindMapImage('png')
 
     expect(ok).toBe(false)
-    expect(store.error).toBe('画布还没有可导出的内容')
+    expect(store.error).toBe('导出的图片数据无效')
+    expect(electronAPI.exportMindMapImage).not.toHaveBeenCalled()
     expect(store.isLoading).toBe(false)
   })
 
   it('主进程报错时把错误原样带出来', async () => {
     const store = useFileStore()
     await store.newMindMap()
-    registerMindMapImageBuilder(async () => image)
+    installResponder((detail) => {
+      detail.result = { dataUrl: `data:image/png;base64,${PNG_BASE64}`, format: 'png' }
+    })
     electronAPI.exportMindMapImage.mockResolvedValue({ success: false, error: '磁盘已满' })
 
     const ok = await store.exportMindMapImage('png')

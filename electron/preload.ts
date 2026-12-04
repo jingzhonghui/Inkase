@@ -88,6 +88,13 @@ export interface MdxOpenResult {
    * 渲染层据此把 `assets/images/x.png` 换成可加载的 URL。
    */
   assetMap?: Record<string, string>
+  /**
+   * 思维导图容器解压后的临时目录。
+   *
+   * `assetMap` 为空（还没插过图片/附件）时它是「这个包已经打开」的唯一证据，
+   * 少了它插件会以为文档没保存、拒绝插入第一张图。
+   */
+  assetRoot?: string
 }
 
 /** 「另存为」时可显式告知的文档格式（用于尚未落盘的新文档） */
@@ -156,6 +163,8 @@ export interface ElectronAPI {
      * 新容器的图片/附件都在这里，渲染层据此刷新标签的资源表。
      */
     assetMap?: Record<string, string>
+    /** 新容器的解压目录（assetMap 为空时也要能继续插入资源） */
+    assetRoot?: string
   }>
   closeFile: (filePath?: string) => Promise<{ success: boolean; error?: string }>
   /**
@@ -252,6 +261,21 @@ export interface ElectronAPI {
     absolutePath: string,
     suggestedName?: string
   ) => Promise<{ success: boolean; data?: string; error?: string }>
+  /**
+   * 按包内路径解析解压目录里的绝对路径（宿主内部用）。
+   *
+   * 插件只认包内路径（`assets/...`），这条通道让宿主把它落到真实文件上，
+   * 且**不把绝对路径回给插件**。
+   */
+  resolveMindMapAsset: (
+    documentPath: string,
+    packPath: string
+  ) => Promise<{ success: boolean; data?: { absolutePath: string }; error?: string }>
+  /** 按包内路径移除解压目录里的资源（不碰原包，保存时才真正从容器里消失） */
+  removeMindMapAsset: (
+    documentPath: string,
+    packPath: string
+  ) => Promise<{ success: boolean; error?: string }>
   addImage: (
     filename: string,
     mimeType: string,
@@ -487,9 +511,32 @@ export interface ElectronAPI {
   signPluginAsset: (input: {
     pluginId: string
     tabId: string
-    path: string
+    /** 单文件根：文件绝对路径（与 `root` 二选一） */
+    path?: string
+    /** 容器根：解压后的临时目录（与 `path` 二选一） */
+    root?: string
+    /** 放行清单；容器根必填 */
     allow: string[]
+    /** 容器根的入口（包内相对路径） */
+    entry?: string
   }) => Promise<{ success: boolean; data?: { url: string }; error?: string }>
+
+  /* -------- 插件系统能力：剪贴板 / 外部链接 / 用户选文件 -------- */
+  pluginWriteClipboard: (text: string) => Promise<{ success: boolean; error?: string }>
+  pluginOpenExternal: (url: string) => Promise<{ success: boolean; error?: string }>
+  /**
+   * 弹系统对话框让用户选一个文件。返回的是**绝对路径**，只能留在宿主内部——
+   * 交给插件前必须换成不透明 token（见 `PluginSystemApi.pickFile`）。
+   */
+  pluginPickFile: (input: {
+    mode?: 'open' | 'save'
+    filters?: Array<{ name: string; extensions: string[] }>
+    suggestedName?: string
+  }) => Promise<{
+    success: boolean
+    data?: { canceled: boolean; path: string | null }
+    error?: string
+  }>
 
   // 自动更新
   checkForUpdates: () => Promise<{ success: boolean; error?: string }>
@@ -605,6 +652,10 @@ const api: ElectronAPI = {
     ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.OPEN_ASSET, absolutePath),
   saveMindMapAssetAs: (absolutePath, suggestedName?) =>
     ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.SAVE_ASSET_AS, absolutePath, suggestedName),
+  resolveMindMapAsset: (documentPath, packPath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.RESOLVE_ASSET, documentPath, packPath),
+  removeMindMapAsset: (documentPath, packPath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.REMOVE_ASSET, documentPath, packPath),
   addImage: (filename, mimeType, data, options?, filePath?) =>
     ipcRenderer.invoke(IPC_CHANNELS.MDX.ADD_IMAGE, filename, mimeType, data, options, filePath),
   getImage: (imagePath, filePath?) =>
@@ -761,6 +812,11 @@ const api: ElectronAPI = {
   revealPlugin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.REVEAL, id),
   reloadPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.RELOAD),
   signPluginAsset: (input) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.ASSET_URL, input),
+  pluginWriteClipboard: (text) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.CLIPBOARD_WRITE, text),
+  pluginOpenExternal: (url) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.OPEN_EXTERNAL, url),
+  pluginPickFile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.PICK_FILE, input),
 
   // 自动更新
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CHECK),

@@ -20,12 +20,16 @@ import {
   type PluginChannel
 } from '../../plugins/channel'
 import { createPluginHost, type PluginHost } from '../../plugins/host'
+import type { MenuSelection, PluginMenuItem } from '../../plugins/menu'
 import { createDocumentBroker } from '../../plugins/document-broker'
-import { useFileStore } from '../../stores/file'
+import PluginMenuLayer from './PluginMenuLayer.vue'
+import { useFileStore, type PluginExportImageRequest } from '../../stores/file'
+import { notify } from '../../stores/notification'
 import { useOutlineStore } from '../../stores/outline'
-import { PDF_ZOOM_PROFILE, useZoomStore } from '../../stores/zoom'
+import { MINDMAP_ZOOM_PROFILE, PDF_ZOOM_PROFILE, useZoomStore } from '../../stores/zoom'
 import { registerDocumentFlusher } from '../../utils/documents/flush'
 import { hashDocumentContent } from '../../utils/ai/document-revision'
+import { isMindMapFormat } from '../../types/mdx'
 
 const props = withDefaults(
   defineProps<{
@@ -56,6 +60,18 @@ const outlineStore = useOutlineStore()
 const zoomStore = useZoomStore()
 
 /**
+ * 状态栏缩放用哪套能力表。
+ *
+ * 插件的缩放能力不一样：PDF 是 25%–500% 的加法档位，思维导图是 20%–300% 的
+ * 乘法步进（与内核改造前 `MINDMAP_ZOOM_PROFILE` 完全一致）。按标签格式查——
+ * 早先这里无条件用 PDF 的档位，思维导图的下拉里会出现 400% / 500% 这类越界档位。
+ */
+const zoomProfile = computed(() => {
+  const tab = fileStore.tabs.find((item) => item.id === props.tabId)
+  return isMindMapFormat(tab?.fileInfo?.format) ? MINDMAP_ZOOM_PROFILE : PDF_ZOOM_PROFILE
+})
+
+/**
  * 插件当前缩放。插件是缩放的真实来源：它每次变化都经 `zoom.set` 报上来，
  * 这里写进 zoom store 供状态栏读取。反过来状态栏改缩放时，用这个值做去重，
  * 避免「上报 → 写 store → 又下发」的回环。
@@ -65,14 +81,78 @@ let hasPluginScale = false
 let disposeFit: (() => void) | null = null
 let disposeFlusher: (() => void) | null = null
 
-/** 把插件导出的 data URL 解成字节；宿主只负责落盘 */
-function decodeImageDataUrl(dataUrl: string): Uint8Array | null {
-  const match = /^data:[^;]+;base64,(.+)$/s.exec(dataUrl)
-  if (!match) return null
-  const binary = atob(match[1]!)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-  return bytes
+/* ------------------------------ 插件右键菜单 ------------------------------ */
+
+const menuVisible = ref(false)
+const menuAnchor = ref({ x: 0, y: 0 })
+const menuItems = ref<PluginMenuItem[]>([])
+/** 正在等待用户选中的那一次 `menu.show`；点选 / 取消时收尾 */
+let pendingMenu: { resolve: (selection: MenuSelection) => void } | null = null
+/** 宿主可以叫停这张菜单（插件卸载时由 `host.dispose()` 触发） */
+let menuCancel: (() => void) | null = null
+
+function hideMenu(selection: MenuSelection): void {
+  menuVisible.value = false
+  const pending = pendingMenu
+  pendingMenu = null
+  menuCancel = null
+  pending?.resolve(selection)
+}
+
+/**
+ * `menu.show` 的落点：把菜单画出来，并返回一个「等到用户点」的 Promise。
+ *
+ * 菜单画在宿主顶层（`<teleport to="body">`），因为右键菜单要盖住标签栏和状态栏，
+ * 而插件的 iframe 只占编辑器那一块，画在里面会被裁掉。
+ */
+function openPluginMenu(
+  anchor: { x: number; y: number },
+  items: PluginMenuItem[],
+  registerCancel: (cancel: () => void) => void
+): Promise<MenuSelection> {
+  // 同一时间只允许一张菜单：后来的请求把前一张当作「取消」收尾，否则前一个 await 会永远悬着
+  hideMenu(null)
+  /*
+   * 坐标换算是这里必须做的事：插件给的是**它自己 iframe 视口**里的 client 坐标
+   * （跨域拿不到外层偏移），而菜单画在宿主窗口的 `position: fixed` 浮层上。
+   * 不加上 iframe 在窗口里的位置，菜单就会整体偏到左上角——「右键菜单没对齐」
+   * 正是这个原因（编辑器区上方有标签栏、左侧有侧栏）。
+   */
+  const rect = frameRef.value?.getBoundingClientRect()
+  menuAnchor.value = rect
+    ? { x: rect.left + anchor.x, y: rect.top + anchor.y }
+    : anchor
+  menuItems.value = items
+  menuVisible.value = true
+  menuCancel = () => hideMenu(null)
+  registerCancel(menuCancel)
+  return new Promise<MenuSelection>((resolve) => {
+    pendingMenu = { resolve }
+  })
+}
+
+function onMenuSelect(selection: MenuSelection): void {
+  hideMenu(selection)
+}
+
+
+/**
+ * 内核菜单栏的「导出 → PNG / SVG」。
+ *
+ * 出图能力在插件里（画布 DOM 只在那儿），所以这里只做「让插件出一张图」：
+ * 字节与保存框仍归内核的 `fileStore.exportMindMapImage`，与 `export.image`
+ * （插件右键菜单里导出）共用同一条 URL 通道，文件名规则也一致。
+ * 插件没登记能力或出图失败时返回 `null`，由调用方给出「导图还没准备好」。
+ */
+async function requestPluginImage(
+  format: 'png' | 'svg'
+): Promise<{ dataUrl: string; format: 'png' | 'svg' } | null> {
+  if (!host) return null
+  try {
+    return await host.buildExportImage(format)
+  } catch {
+    return null
+  }
 }
 
 function clearHandshakeTimer(): void {
@@ -82,11 +162,40 @@ function clearHandshakeTimer(): void {
   }
 }
 
-function fail(reason: string): void {
+function fail(reason: unknown): void {
   if (state.value === 'ready') return
   clearHandshakeTimer()
   state.value = 'error'
-  errorText.value = reason
+  errorText.value = describeError(reason)
+}
+
+/**
+ * 把失败原因变成一句能看懂的话。
+ *
+ * 通道的 reject 值是**普通对象** `{ code, message }`（跨帧不能传 Error），
+ * 直接塞进模板会被渲染成 `[object Object]`——那正是「插件启动失败」旁边
+ * 什么线索都没有的原因。三类值都要认：
+ * - `{ code, message }`：通道错误（`E_PERMISSION` / `E_TIMEOUT` / 插件自己 throw 的）；
+ * - `Error`：宿主侧同步抛出的意外；
+ * - 其它：`JSON.stringify` 兜底，至少能看见结构。
+ */
+function describeError(reason: unknown): string {
+  if (typeof reason === 'string') return reason
+  if (reason instanceof Error) return reason.message || reason.name
+  if (reason && typeof reason === 'object') {
+    const { code, message } = reason as { code?: unknown; message?: unknown }
+    const text = typeof message === 'string' ? message : ''
+    const tag = typeof code === 'string' ? code : ''
+    if (text && tag) return `${text}（${tag}）`
+    if (text || tag) return text || tag
+    try {
+      return JSON.stringify(reason)
+    } catch {
+      return '未知错误'
+    }
+  }
+  if (reason === undefined || reason === null) return '未知错误'
+  return String(reason)
 }
 
 async function onLoad(): Promise<void> {
@@ -103,8 +212,16 @@ async function onLoad(): Promise<void> {
     state.value = 'ready'
     // 握手成功后立刻把当前文档交出去；插件在收到 document.open 之前没有内容可渲染
     await sendDocumentOpen()
+    // 恢复这个标签上次的缩放（切标签回来不能跳回 100%）。插件首次上报前
+    // 不接管，所以这里直接下发一次，再让插件按自己的实际值回报。
+    const saved = zoomStore.raw(props.tabId)
+    if (typeof saved === 'number' && Number.isFinite(saved) && saved > 0) {
+      pluginScale = saved
+      hasPluginScale = true
+      await host?.setZoom(saved)
+    }
   } catch (error) {
-    fail(error instanceof Error ? error.message : String(error))
+    fail(error as unknown)
   }
 }
 
@@ -125,6 +242,39 @@ async function sendDocumentOpen(): Promise<void> {
     contentHash: hashDocumentContent(tab.content ?? ''),
     readOnly: false
   })
+}
+
+/**
+ * 内核菜单栏的「导出 → PNG / SVG」。
+ *
+ * 出图能力在插件里（画布 DOM 只在那儿），所以这里只负责「让插件出一张图」。
+ * 内核 store 通过 `inkase:plugin-export-image` 事件请求，结果写回 `detail.result`。
+ *
+ * **必须把在途任务挂到 `detail.pending`**：出图要跨 iframe 走一趟通道，异步才能
+ * 拿到结果；早先这里只是 `void (async …)` 派出去，store 同步读 `detail.result`
+ * 永远是 `null`，菜单栏导出因此必然失败。监听方随组件挂载/卸载，所以仍然不需要
+ * 登记表——只是多给调用方一个可 await 的把手。
+ */
+function handleExportImageRequest(event: Event): void {
+  const detail = (event as CustomEvent<PluginExportImageRequest | undefined>).detail
+  if (!detail || detail.tabId !== props.tabId) return
+  const format = detail.format === 'svg' ? 'svg' : 'png'
+  detail.pending = (async () => {
+    try {
+      const result = await requestPluginImage(format)
+      if (result) detail.result = result
+      else detail.error = '插件未能生成图片'
+    } catch (error) {
+      // 通道拒绝值是普通对象 `{ code, message }`，转成一句话再交回去
+      detail.error = describeError(error)
+    }
+  })()
+}
+
+/** 从绝对路径取文件名（只用于展示，不参与任何路径解析） */
+function fileNameOf(absolutePath: string): string {
+  const parts = absolutePath.split(/[\\/]/)
+  return parts[parts.length - 1] ?? '文件'
 }
 
 /** 组装宿主服务：请求分发 + 资产 token 签发 */
@@ -151,9 +301,69 @@ function createHost(target: PluginChannel): PluginHost | null {
     tabId: props.tabId,
     capabilities: new Set(props.capabilities),
     broker,
-    // 单文件文档才有磁盘路径可读；容器类由后续计划补
+    // 单文件文档才有磁盘路径可读；容器类（`.inkmind`）走 `containerAssets`。
     documentPath: tab?.fileInfo?.path,
     signAsset: (input) => api.signPluginAsset(input),
+    // 容器文档：`mindMapAssets` 是「包内路径 → 解压后绝对路径」，插件只认前者；
+    // `mindMapAssetRoot` 是解压目录本身——刚保存、还没插过资源的包 assetMap 是空的，
+    // 没有它就会被当成「未保存」，连第一张图都插不进去
+    containerAssets: tab
+      ? { assetMap: tab.mindMapAssets ?? null, root: tab.mindMapAssetRoot }
+      : undefined,
+    containerApi: {
+      add: async ({ documentPath, kind }) => {
+        const result = await api.addMindMapAsset(documentPath, kind)
+        if (!result.success || !result.data) {
+          // 系统文件框点了取消不是失败：插件拿到 null 就当没发生，别弹错误条
+          if (result.error === '用户取消') return { ok: true, data: null }
+          return { ok: false, error: result.error ?? '插入资源失败' }
+        }
+        fileStore.registerMindMapAsset(tab?.id ?? props.tabId, result.data.src, result.data.absolutePath)
+        // 绝对路径只留在宿主，回给插件的只有包内路径与元数据
+        return {
+          ok: true,
+          data: {
+            src: result.data.src,
+            name: result.data.name,
+            size: result.data.size,
+            mime: result.data.mime
+          }
+        }
+      },
+      remove: async ({ documentPath, packPath }) => {
+        const result = await api.removeMindMapAsset(documentPath, packPath)
+        if (!result.success) return { ok: false, error: result.error ?? '移除资源失败' }
+        if (tab) delete tab.mindMapAssets?.[packPath]
+        return { ok: true }
+      },
+      saveAs: async ({ documentPath, packPath, suggestedName }) => {
+        const resolved = await api.resolveMindMapAsset(documentPath, packPath)
+        if (!resolved.success || !resolved.data) {
+          return { ok: false, error: resolved.error ?? '资源不存在' }
+        }
+        const result = await api.saveMindMapAssetAs(resolved.data.absolutePath, suggestedName)
+        if (!result.success) {
+          // 「用户取消」不是失败，按取消回给插件
+          if (result.error === '用户取消') return { ok: true, path: null }
+          return { ok: false, error: result.error ?? '另存资源失败' }
+        }
+        return { ok: true, path: result.data ?? null }
+      },
+      openExternal: async ({ documentPath, packPath }) => {
+        const resolved = await api.resolveMindMapAsset(documentPath, packPath)
+        if (!resolved.success || !resolved.data) {
+          return { ok: false, error: resolved.error ?? '资源不存在' }
+        }
+        const result = await api.openMindMapAsset(resolved.data.absolutePath)
+        return result.success ? { ok: true } : { ok: false, error: result.error ?? '打开资源失败' }
+      },
+      // 内核菜单栏「导出 → PNG / SVG」：让插件从实时画布出图，再交回宿主落盘
+      buildExportImage: async (format) => {
+        const result = await requestPluginImage(format)
+        // 只有真的拿到图才回给调用方；失败返回 `null`，由调用方给出「导图还没准备好」
+        return result
+      }
+    },
     // PDF 目录：插件解析后发布，宿主写进侧栏大纲
     onOutline: (items) => outlineStore.setHeadings(items, 'pdf'),
     onOutlineActive: (page) => {
@@ -167,16 +377,71 @@ function createHost(target: PluginChannel): PluginHost | null {
     onZoom: (scale) => {
       pluginScale = scale
       hasPluginScale = true
-      zoomStore.set(props.tabId, scale, PDF_ZOOM_PROFILE)
+      zoomStore.set(props.tabId, scale, zoomProfile.value)
     },
-    // 插件导出的图片由宿主落盘（复用「导出图片」通道）
+    /**
+     * 插件请求弹通知：统一走内核全局 Toast。
+     *
+     * 插件画布在跨域 iframe 里，自己画不了宿主组件；早先它在画布底部
+     * 画一条 `pointer-events: none` 的错误条——用户关不掉、也不会自己消失。
+     * 现在插件只上报 `{ kind, message, detail }`，由这里落到 `stores/notification`，
+     * 与内核其它错误共用同一套外观、层级与生命周期。
+     */
+    onNotify: ({ kind, message, detail }) => notify({ kind, message, detail }),
+    /**
+     * 插件自己的右键菜单导出：直接走内核 store 那条落盘链路。
+     *
+     * 与菜单栏共用 `saveExportedImageDataUrl`（文件名规则、用户取消、失败话术
+     * 都只有一份）。这条通道是插件共用的——图表插件也从这里导出，所以**不做
+     * 思维导图类型校验**（早先这里只剥 `.drawio` 后缀，且失败时 `return` 一声
+     * 不响，用户以为点了没反应）。
+     */
     exportImage: async ({ dataUrl, format }) => {
-      const bytes = decodeImageDataUrl(dataUrl)
-      if (!bytes) return
-      const name = fileStore.activeTab?.fileInfo?.name ?? '图表.drawio'
-      const baseName = name.replace(/\.drawio$/i, '') || '图表'
-      await api.exportMindMapImage(baseName, format, bytes)
-    }
+      const saved = await fileStore.saveExportedImageDataUrl(dataUrl, format)
+      if (saved.ok || saved.reason === 'cancel') return
+      // 抛给通道：插件侧的 catch 会把它显示在状态条上
+      throw { code: 'E_SCRIPT', message: saved.message }
+    },
+    // 系统能力：剪贴板 / 外部链接 / 用户选文件。
+    // `pickFile` 拿回来的是绝对路径，**不能原样交给插件**——换成一次性 token。
+    system: {
+      writeClipboardText: async (text) => {
+        const result = await api.pluginWriteClipboard(text)
+        return result.success ? { ok: true } : { ok: false, error: result.error ?? '写入剪贴板失败' }
+      },
+      openExternal: async (url) => {
+        const result = await api.pluginOpenExternal(url)
+        return result.success ? { ok: true } : { ok: false, error: result.error ?? '打开链接失败' }
+      },
+      pickFile: async (input) => {
+        const picked = await api.pluginPickFile(input)
+        if (!picked.success || !picked.data) {
+          return { ok: false, error: picked.error ?? '选择文件失败' }
+        }
+        // 用户取消：正常结果，插件拿 null 自己决定是「跳过」还是「提示」
+        if (picked.data.canceled || !picked.data.path) return { ok: true, data: null }
+        const signed = await api.signPluginAsset({
+          pluginId: props.pluginId,
+          tabId: props.tabId,
+          path: picked.data.path,
+          allow: []
+        })
+        if (!signed.success || !signed.data) {
+          return { ok: false, error: signed.error ?? '无法读取所选文件' }
+        }
+        return {
+          ok: true,
+          data: {
+            // token 就是资产 URL 里那一段；插件把它当 `asset.url` 的 `path` 用
+            token: signed.data.url,
+            name: fileNameOf(picked.data.path),
+            size: 0,
+            mime: ''
+          }
+        }
+      }
+    },
+    onMenu: openPluginMenu
   })
 }
 
@@ -201,6 +466,17 @@ function handleOutlineJump(event: Event): void {
   if (typeof page === 'number' && host) void host.gotoPage(page)
 }
 
+/**
+ * 内核菜单「编辑 → 查找」。
+ *
+ * 菜单在宿主里派发 `editor:find`，插件 iframe 跨域听不到，所以这里转一手。
+ * 没有插件的标签（Markdown 编辑器）也有别的监听器，它们不看这个 iframe；
+ * 但同一时刻只会有一个编辑器在响应，重复响应看不出来。
+ */
+function handleEditorFind(): void {
+  void host?.openSearch()
+}
+
 // 状态栏改缩放（档位 / 下拉 / 适应）→ 下发给插件。
 // 插件首次上报前不接管：否则默认值 1 会把它自己的 1.2 顶掉。
 watch(
@@ -216,6 +492,8 @@ watch(
 onMounted(() => {
   createChannel()
   window.addEventListener('inkase:outline-jump', handleOutlineJump)
+  window.addEventListener('inkase:plugin-export-image', handleExportImageRequest)
+  window.addEventListener('editor:find', handleEditorFind)
   // 让状态栏下拉里出现「适应宽度」
   disposeFit = zoomStore.registerFit(props.tabId, () => {
     void host?.fitWidth()
@@ -241,6 +519,8 @@ watch(
 
 function teardown(): void {
   clearHandshakeTimer()
+  // 插件卸载时它不可能再处理选中结果，菜单先收掉，否则浮层会悬在屏幕上
+  hideMenu(null)
   if (host) {
     host.dispose()
     host = null
@@ -254,6 +534,8 @@ function teardown(): void {
 
 onBeforeUnmount(() => {
   window.removeEventListener('inkase:outline-jump', handleOutlineJump)
+  window.removeEventListener('inkase:plugin-export-image', handleExportImageRequest)
+  window.removeEventListener('editor:find', handleEditorFind)
   disposeFit?.()
   disposeFit = null
   disposeFlusher?.()
@@ -289,6 +571,14 @@ defineExpose({ state, errorText, channel: () => channel })
         {{ errorText }}
       </p>
     </div>
+    <PluginMenuLayer
+      :visible="menuVisible"
+      :x="menuAnchor.x"
+      :y="menuAnchor.y"
+      :items="menuItems"
+      @close="hideMenu(null)"
+      @select="onMenuSelect"
+    />
   </div>
 </template>
 

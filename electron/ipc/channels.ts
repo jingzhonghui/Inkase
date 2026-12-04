@@ -55,7 +55,17 @@ export const IPC_CHANNELS = {
     /** 选一张图片拷进 `<导图名>.assets/`，返回相对路径 */
     ADD_ASSET: 'mindmap:addAsset',
     OPEN_ASSET: 'mindmap:openAsset',
-    SAVE_ASSET_AS: 'mindmap:saveAssetAs'
+    SAVE_ASSET_AS: 'mindmap:saveAssetAs',
+    /**
+     * 按**包内路径**移除解压目录里的资源（插件 `asset.remove` 的落点）。
+     *
+     * 与 `OPEN_ASSET` / `SAVE_ASSET_AS` 的区别：那两条从渲染层拿绝对路径，
+     * 因为调用方是内核的导图编辑器；插件不该知道绝对路径，所以这里只收
+     * `assets/...` 形式的包内路径，由主进程自己拼到解压目录下。
+     */
+    REMOVE_ASSET: 'mindmap:removeAsset',
+    /** 按包内路径解析出解压后的绝对路径（宿主内部用，不经过预加载层暴露给插件） */
+    RESOLVE_ASSET: 'mindmap:resolveAsset'
   },
   THEME: {
     /**
@@ -211,6 +221,17 @@ export const IPC_CHANNELS = {
     /** invoke() → 重新扫描并返回最新列表 */
     RELOAD: 'plugin:reload',
     /** invoke({ pluginId, tabId, path, allow }) → { url }；资产 token 只在这里签发 */
-    ASSET_URL: 'plugin:assetUrl'
+    ASSET_URL: 'plugin:assetUrl',
+    /**
+     * 系统能力：剪贴板 / 外部链接 / 用户选文件。
+     *
+     * 与 `PLUGIN.*` 分开命名，因为它们**不是**插件管理操作，而是「插件能代用户做的事」；
+     * 参数收敛规则也完全不同（见 `plugin-capability-handlers.ts`）。
+     */
+    CAPABILITY: {
+      CLIPBOARD_WRITE: 'plugin:clipboardWrite',
+      OPEN_EXTERNAL: 'plugin:openExternal',
+      PICK_FILE: 'plugin:pickFile'
+    }
   }
 } as const

@@ -2,7 +2,7 @@
 import { computed, inject } from 'vue'
 import { IconChevronRight } from '@tabler/icons-vue'
 import { useFileStore, type FileTreeNode } from '../../stores/file'
-import { requestDialog } from '../../utils/dialog'
+import { notifyError } from '../../stores/notification'
 import { FILE_ICON_COMPONENTS, getFileIconKey } from '../../utils/file-icons'
 import Tooltip from '../common/Tooltip.vue'
 
@@ -87,11 +87,7 @@ async function onClick(event: MouseEvent): Promise<void> {
     if (!ok && fileStore.error) {
       // 不支持打开的文件（二进制/过大等）：明确告知用户原因，而非静默失败
       const ext = props.node.name.includes('.') ? props.node.name.split('.').pop()!.toUpperCase() : props.node.name
-      await requestDialog({
-        title: '无法打开文件',
-        message: `暂不支持 ${ext} 类型文件打开`,
-        buttons: [{ label: '确定', value: 0, primary: true }]
-      })
+      notifyError(`暂不支持 ${ext} 类型文件打开`, fileStore.error)
     }
   }
   window.dispatchEvent(new Event('inkase:explorer-refocus'))

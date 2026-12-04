@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '../../../stores/workspace'
 import { useSyncStore } from '../../../stores/sync'
 import { useUpdateStore } from '../../../stores/update'
 import { dialogState, resolveDialogRequest } from '../../../utils/dialog'
+import { clearNotifications, notifications } from '../../../stores/notification'
 
 function mountHeader() {
   const pinia = createPinia()
@@ -239,6 +240,7 @@ describe('AppHeader 快速打开（Ctrl+P）', () => {
     ;(window as { electronAPI?: unknown }).electronAPI = originalElectronAPI
     document.body.innerHTML = ''
     if (dialogState.visible) resolveDialogRequest(0)
+    clearNotifications()
   })
 
   it('Ctrl+P 打开快速打开面板并列出文件', async () => {
@@ -286,8 +288,7 @@ describe('AppHeader 快速打开（Ctrl+P）', () => {
     await wrapper.vm.$nextTick()
     await wrapper.vm.$nextTick()
 
-    expect(dialogState.visible).toBe(true)
-    expect(dialogState.message).toContain('请先打开文件夹')
+    expect(notifications.items.some((item) => item.message.includes('请先打开文件夹'))).toBe(true)
   })
 
   it('响应 inkase:quick-open 事件打开面板', async () => {
@@ -495,6 +496,7 @@ describe('AppHeader 同步按钮', () => {
     ;(window as { electronAPI?: unknown }).electronAPI = originalElectronAPI
     document.body.innerHTML = ''
     if (dialogState.visible) resolveDialogRequest(0)
+    clearNotifications()
   })
 
   function mockSyncStatus(status: string): void {
@@ -723,7 +725,7 @@ describe('AppHeader 导出图片', () => {
     expect(exportSpy).toHaveBeenCalledWith('svg')
   })
 
-  it('导出失败时弹出说明对话框', async () => {
+  it('导出失败时弹出说明通知', async () => {
     const wrapper = mountHeader()
     const fileStore = useFileStore()
     await fileStore.newMindMap()
@@ -737,8 +739,8 @@ describe('AppHeader 导出图片', () => {
     exportSubItem('PNG 图片')?.click()
     await flushPromises()
 
-    expect(dialogState.title).toBe('导出失败')
-    expect(dialogState.message).toContain('画布还没有可导出的内容')
-    resolveDialogRequest(0)
+    const toast = notifications.items.find((item) => item.message === '导出失败')
+    expect(toast).toBeTruthy()
+    expect(toast?.detail).toContain('画布还没有可导出的内容')
   })
 })

@@ -12,6 +12,7 @@ import StatusBar from './components/layout/StatusBar.vue'
 import EditorPanel from './components/editor/EditorPanel.vue'
 import ConfirmDialog from './components/common/ConfirmDialog.vue'
 import PromptDialog from './components/common/PromptDialog.vue'
+import NotificationHost from './components/common/NotificationHost.vue'
 import PdfExportView from './components/export/PdfExportView.vue'
 import PdfBatchProgressDialog from './components/export/PdfBatchProgressDialog.vue'
 import UpdateDialog from './components/update/UpdateDialog.vue'
@@ -151,6 +152,7 @@ onUnmounted(() => {
 
     <ConfirmDialog />
     <PromptDialog />
+    <NotificationHost />
     <PdfExportView />
     <PdfBatchProgressDialog />
     <UpdateDialog />

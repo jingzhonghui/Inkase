@@ -1,0 +1,34 @@
+{
+  "id": "inkase.mindmap",
+  "name": "思维导图",
+  "version": "1.0.0",
+  "publisher": "inkase",
+  "description": "用 mind-elixir 编辑 .inkmind 思维导图，图片与附件随文件打包。",
+  "engines": { "inkase": ">=0.4.0" },
+  "main": "index.html",
+  "activationEvents": ["onDocument:*.inkmind"],
+  "capabilities": [
+    "document:read",
+    "document:write",
+    "asset:read",
+    "asset:write",
+    "state",
+    "ui:menu",
+    "ui:status",
+    "clipboard:write",
+    "network:external",
+    "fs:user-pick",
+    "export:write"
+  ],
+  "policy": { "connectSelf": true },
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "inkase.mindmap.editor",
+        "viewLabel": "思维导图",
+        "selector": [{ "filenamePattern": "*.inkmind" }],
+        "priority": "default"
+      }
+    ]
+  }
+}

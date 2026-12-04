@@ -55,6 +55,24 @@ function setStatus(text) {
   statusEl.hidden = !text
 }
 
+/**
+ * 告知类消息统一上报宿主 Toast（`ui.notify`，复用 `ui:status` 能力）。
+ *
+ * 插件是跨域 iframe，画不了宿主组件，所以加载失败不能只写在本地状态层里——
+ * 早先 PDF 打不开时状态层会一直停在「正在加载 PDF…」，用户看不到任何失败原因。
+ */
+function notifyHost(kind, message, detail) {
+  const text = String(message || '').trim()
+  if (!text) return
+  void window.inkase.request('ui.notify', { kind, message: text, detail }).catch((error) => {
+    console.warn('[pdf] 通知上报失败', error)
+  })
+}
+
+function describeError(error, fallback) {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
 function updateToolbar() {
   const total = state.doc ? state.doc.numPages : 0
   pageInfo.textContent = `${state.currentPage} / ${total}`
@@ -409,14 +427,27 @@ function closeDocument() {
 window.inkase.onActivate(() => ({ ready: true, apiVersion: 1 }))
 
 // 宿主 → 插件：文档切换 / 关闭 / 外部改动
+// 打开失败必须说出来：宿主在握手成功后不会再切到错误页，静默只会停在「正在加载 PDF…」
 window.inkase.handle('document.open', async (payload) => {
-  await openDocument(payload)
+  try {
+    await openDocument(payload)
+  } catch (error) {
+    setStatus('')
+    notifyHost('error', 'PDF 加载失败', describeError(error, '无法读取该 PDF 文件'))
+    throw error
+  }
 })
 window.inkase.handle('document.close', () => {
   closeDocument()
 })
 window.inkase.handle('document.externalChange', async (payload) => {
-  await openDocument(payload)
+  try {
+    await openDocument(payload)
+  } catch (error) {
+    setStatus('')
+    notifyHost('error', 'PDF 重新加载失败', describeError(error, '无法读取该 PDF 文件'))
+    throw error
+  }
 })
 window.inkase.handle('document.gotoPage', (payload) => {
   const total = state.doc ? state.doc.numPages : 0

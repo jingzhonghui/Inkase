@@ -22,6 +22,7 @@ import {
   XMIND_EXTENSION
 } from '../mindmap/xmind-archive'
 import { MINDMAP_EXTENSION } from '../../shared/mindmap/document'
+import { MINDMAP_ASSETS_DIR } from '../mindmap/inkmind-archive'
 import { IPC_CHANNELS } from './channels'
 import { getTempDirForFile } from './mdx-handlers'
 
@@ -274,4 +275,77 @@ export function registerMindMapHandlers(): void {
       }
     }
   )
+
+  /**
+   * 按包内路径解析绝对路径。
+   *
+   * 插件只认包内路径（`assets/images/x.png`），但要显示、打开、另存都得落到
+   * 真实文件上。这条通道让宿主做这一步，**不把绝对路径回给插件**。
+   *
+   * 三段校验缺一不可：文档必须是 `.inkmind`、必须已打开（有解压目录）、
+   * 包内路径必须是 `assets/` 下且不含 `..`。最后再用 `path.relative` 判一次
+   * 根内包含——前两步只保证「格式对」，挡不住符号链接。
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.MINDMAP.RESOLVE_ASSET,
+    (_, documentPath?: string, packPath?: string) => {
+      const resolved = resolveContainerAsset(documentPath, packPath)
+      return resolved.ok
+        ? { success: true, data: { absolutePath: resolved.absolutePath } }
+        : { success: false, error: resolved.error }
+    }
+  )
+
+  /**
+   * 移除解压目录里的资源。
+   *
+   * 只删临时目录里的那一份：真正的「从包里删掉」发生在保存重打包时
+   * （`writeArchiveFromDir` 按目录内容打包）。所以用户删完不保存、直接关掉，
+   * 原文件毫发无损——这正是删除该有的语义。
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.MINDMAP.REMOVE_ASSET,
+    (_, documentPath?: string, packPath?: string) => {
+      const resolved = resolveContainerAsset(documentPath, packPath)
+      if (!resolved.ok) return { success: false, error: resolved.error }
+      try {
+        fs.rmSync(resolved.absolutePath, { force: true })
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: errorMessage(error, '移除资源失败') }
+      }
+    }
+  )
+}
+
+/**
+ * 包内路径 → 解压目录里的绝对路径。
+ *
+ * 见 `RESOLVE_ASSET` 的注释：格式、已打开、根内包含三项都要过。
+ */
+function resolveContainerAsset(
+  documentPath?: string,
+  packPath?: string
+): { ok: true; absolutePath: string } | { ok: false; error: string } {
+  if (typeof documentPath !== 'string' || !documentPath.toLowerCase().endsWith(MINDMAP_EXTENSION)) {
+    return { ok: false, error: '只有 .inkmind 文件有包内资源' }
+  }
+  const tempDir = getTempDirForFile(documentPath)
+  if (!tempDir) return { ok: false, error: '导图尚未打开，请先重新打开文件' }
+  if (typeof packPath !== 'string' || packPath === '') {
+    return { ok: false, error: '包内路径为空' }
+  }
+  const normalized = packPath.replace(/\\/g, '/')
+  if (!normalized.startsWith(`${MINDMAP_ASSETS_DIR}/`) || normalized.includes('..')) {
+    return { ok: false, error: '包内路径无效' }
+  }
+  const absolutePath = path.resolve(tempDir, normalized)
+  const relative = path.relative(tempDir, absolutePath)
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    return { ok: false, error: '包内路径越界' }
+  }
+  if (!fs.existsSync(absolutePath)) {
+    return { ok: false, error: '资源文件不存在，可能已被移除' }
+  }
+  return { ok: true, absolutePath }
 }

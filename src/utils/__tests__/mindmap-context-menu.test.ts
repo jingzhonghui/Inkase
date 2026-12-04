@@ -55,7 +55,6 @@ describe('buildMindMapMenu', () => {
       'add-child',
       'add-arrow',
       'add-summary',
-      'toggle-collapse',
       'export-png',
       'export-svg',
       'remove'
@@ -84,64 +83,22 @@ describe('buildMindMapMenu', () => {
       'move-down',
       'add-arrow',
       'add-summary',
-      'toggle-collapse',
       'export-png',
       'export-svg',
       'remove'
     ])
   })
 
-  it('叶子节点不能折叠，折叠项置灰但仍展示', () => {
-    const items = buildMindMapMenu(makeTopic({ childCount: 0 }), false)
-    const collapse = items.find((item) => item.action === 'toggle-collapse')
-
-    expect(collapse).toBeDefined()
-    expect(collapse?.disabled).toBe(true)
-    expect(collapse?.label).toBe('折叠子主题')
-  })
-
-  it('已折叠的主题提供「展开子主题」而不是「折叠」', () => {
-    const items = buildMindMapMenu(makeTopic({ childCount: 2, expanded: false }), false)
-    const collapse = items.find((item) => item.action === 'toggle-collapse')
-
-    expect(collapse?.label).toBe('展开子主题')
-    expect(collapse?.disabled).toBe(false)
-  })
-
-  /*
-   * 根主题在渲染库的 DOM 里是 `me-root > me-tpc`，没有 `me-parent`/`me-epd`，
-   * 库的 `expandNode` 会写 `parentNode.children[1].expanded` 直接崩溃。
-   * 所以根主题的折叠语义是「整张导图」，文案也必须按整张导图来写。
-   */
-  it('根主题的折叠项按「整张导图」措辞', () => {
-    const root = buildMindMapMenu(makeTopic({ childCount: 2, parentTag: 'ME-ROOT' }), true).find(
-      (item) => item.action === 'toggle-collapse'
-    )
-    expect(root?.label).toBe('折叠全部')
-    expect(root?.disabled).toBe(false)
-  })
-
-  it('根主题的子主题全部折叠时改为「展开全部」', () => {
-    const el = document.createElement('me-tpc')
-    document.createElement('me-root').appendChild(el)
-    Object.defineProperty(el, 'nodeObj', {
-      value: {
-        id: 'n_root',
-        topic: '中心主题',
-        // 根主题自己的 expanded 不参与判断，只看子主题
-        children: [
-          { id: 'c0', expanded: false },
-          { id: 'c1', expanded: false }
-        ]
-      },
-      configurable: true
-    })
-
-    const collapse = buildMindMapMenu(el as MindMapTopicElement, true).find(
-      (item) => item.action === 'toggle-collapse'
-    )
-    expect(collapse?.label).toBe('展开全部')
-    expect(areAllChildrenCollapsed(el as MindMapTopicElement)).toBe(true)
+  // 折叠/展开不再放在右键菜单里：改由画布节点上的 +/- 按钮承担
+  it('菜单里不再有折叠/展开项', () => {
+    for (const [topic, isRoot] of [
+      [makeTopic({ childCount: 2, parentTag: 'ME-ROOT' }), true],
+      [makeTopic({ childCount: 2 }), false],
+      [makeTopic({ childCount: 0 }), false]
+    ] as const) {
+      const actions = buildMindMapMenu(topic, isRoot).map((item) => item.action)
+      expect(actions).not.toContain('toggle-collapse')
+    }
   })
 
   it('areAllChildrenCollapsed 只认「有子主题且全部折叠」', () => {
@@ -185,12 +142,10 @@ describe('buildMindMapMenu', () => {
       'add-child',
       'add-arrow',
       'add-summary',
-      'toggle-collapse',
       'export-png',
       'export-svg',
       'remove'
     ])
-    expect(items.find((item) => item.action === 'toggle-collapse')?.disabled).toBe(true)
   })
 
   it('每个可执行项都带中文文案，快捷键提示只在有快捷键的项上出现', () => {

@@ -57,6 +57,7 @@ import {
   resolvePluginDir
 } from './plugins/handlers'
 import { registerPluginProtocol, registerPluginSchemePrivileges } from './plugins/protocol'
+import { registerPluginCapabilityHandlers } from './ipc/plugin-capability-handlers'
 import {
   registerAssetProtocol,
   registerAssetSchemePrivileges
@@ -529,6 +530,8 @@ async function bootstrap(): Promise<void> {
 
     // 注册插件发现 handlers（内置 + 用户插件目录）
     registerPluginHandlers()
+    // 插件可代用户做的系统操作：剪贴板 / 外部链接 / 选文件
+    registerPluginCapabilityHandlers()
 
     // 先建一次插件索引，再挂协议：插件 iframe 一打开就要能解析到磁盘目录
     await refreshPluginIndex()

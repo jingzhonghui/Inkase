@@ -102,10 +102,35 @@ describe('ensurePluginBundles', () => {
     return root
   }
 
+  /**
+   * 导图插件三件套：包装页、打包入口、渲染库运行时。
+   * `web/dist` 与 `vendor` 都是构建脚本生成、不入库的产物，最容易漏。
+   */
+  function makeMindmap(
+    resourcesDir: string,
+    options: { withBundle?: boolean; withVendor?: boolean } = {}
+  ): string {
+    const root = path.join(resourcesDir, 'plugins', 'inkase.mindmap')
+    fs.mkdirSync(path.join(root, 'web', 'dist'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'plugin.json'), '{"id":"inkase.mindmap"}')
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><div id="canvas"></div>')
+    if (options.withBundle !== false) {
+      fs.writeFileSync(path.join(root, 'web', 'dist', 'main.js'), 'export {}')
+    }
+    if (options.withVendor !== false) {
+      const vendor = path.join(root, 'vendor', 'mind-elixir')
+      fs.mkdirSync(vendor, { recursive: true })
+      fs.writeFileSync(path.join(vendor, 'MindElixir.iife.js'), 'var MindElixir = {}')
+      fs.writeFileSync(path.join(vendor, 'MindElixir.css'), 'body{}')
+    }
+    return root
+  }
+
   it('插件产物齐全时通过', () => {
     const { resourcesDir } = makeAppOutDir('win32')
     makePlugin(resourcesDir)
     makeDrawio(resourcesDir)
+    makeMindmap(resourcesDir)
     expect(() => ensurePluginBundles(resourcesDir)).not.toThrow()
   })
 
@@ -124,5 +149,21 @@ describe('ensurePluginBundles', () => {
     const { resourcesDir } = makeAppOutDir('win32')
     makePlugin(resourcesDir, { withVendor: false })
     expect(() => ensurePluginBundles(resourcesDir)).toThrow(/pdf\.min\.mjs/)
+  })
+
+  it('缺导图入口打包产物也失败：否则打开 .inkmind 只有一张空白画布', () => {
+    const { resourcesDir } = makeAppOutDir('win32')
+    makePlugin(resourcesDir)
+    makeDrawio(resourcesDir)
+    makeMindmap(resourcesDir, { withBundle: false })
+    expect(() => ensurePluginBundles(resourcesDir)).toThrow(/inkase\.mindmap[\\/]web[\\/]dist[\\/]main\.js/)
+  })
+
+  it('缺 mind-elixir 运行时也失败：插件会停在「渲染库未加载」', () => {
+    const { resourcesDir } = makeAppOutDir('win32')
+    makePlugin(resourcesDir)
+    makeDrawio(resourcesDir)
+    makeMindmap(resourcesDir, { withVendor: false })
+    expect(() => ensurePluginBundles(resourcesDir)).toThrow(/MindElixir\.iife\.js/)
   })
 })

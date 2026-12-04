@@ -31,7 +31,6 @@ const STUBS = {
   HtmlPreview: true,
   AiPanel: true,
   GraphView: true,
-  MindMapEditor: true,
   Splitpanes: true,
   Pane: true
 }

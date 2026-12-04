@@ -23,7 +23,12 @@ import {
   writePluginState,
   type PluginStateFile
 } from './state-store'
-import { buildAssetUrl, signAssetToken, type AssetTokenPayload } from './asset-protocol'
+import {
+  buildAssetTokenPayload,
+  buildAssetUrl,
+  resolveContainerEntry,
+  signAssetToken
+} from './asset-protocol'
 
 /**
  * 资产 token 的签名密钥。
@@ -200,12 +205,18 @@ export function registerPluginHandlers(): void {
     IPC_CHANNELS.PLUGIN.ASSET_URL,
     async (
       _event,
-      payload: { pluginId?: unknown; tabId?: unknown; path?: unknown; allow?: unknown }
+      payload: {
+        pluginId?: unknown
+        tabId?: unknown
+        path?: unknown
+        root?: unknown
+        allow?: unknown
+        entry?: unknown
+      }
     ): Promise<{ success: boolean; data?: { url: string }; error?: string }> => {
       if (
         typeof payload?.pluginId !== 'string' ||
         typeof payload.tabId !== 'string' ||
-        typeof payload.path !== 'string' ||
         !Array.isArray(payload.allow) ||
         !payload.allow.every((item) => typeof item === 'string')
       ) {
@@ -217,6 +228,19 @@ export function registerPluginHandlers(): void {
         return { success: false, error: '插件已停用' }
       }
 
+      const allow = payload.allow as string[]
+      /** 容器根（`.inkmind` / `.mdx` 解包后的临时目录）：`allow` 逐项放行，或 `['*']` */
+      if (typeof payload.root === 'string') {
+        return signContainerAsset(
+          payload.pluginId,
+          payload.tabId,
+          payload.root,
+          allow,
+          typeof payload.entry === 'string' ? payload.entry : undefined
+        )
+      }
+
+      if (typeof payload.path !== 'string') return { success: false, error: '参数无效' }
       const target = path.resolve(payload.path)
       try {
         if (!fs.statSync(target).isFile()) return { success: false, error: '目标不是文件' }
@@ -224,19 +248,68 @@ export function registerPluginHandlers(): void {
         return { success: false, error: '目标不存在' }
       }
 
-      const tokenPayload: AssetTokenPayload = {
-        v: 1,
-        pluginId: payload.pluginId,
-        tabId: payload.tabId,
-        // 单文件根：放行范围由 allow 精确限定
-        root: path.dirname(target),
-        allow: payload.allow as string[],
-        exp: Date.now() + ASSET_TOKEN_TTL_MS
-      }
-      const token = signAssetToken(tokenPayload, PLUGIN_ASSET_SECRET)
+      const token = signAssetToken(
+        buildAssetTokenPayload({
+          pluginId: payload.pluginId,
+          tabId: payload.tabId,
+          path: target,
+          allow,
+          ttlMs: ASSET_TOKEN_TTL_MS
+        }),
+        PLUGIN_ASSET_SECRET
+      )
       return { success: true, data: { url: buildAssetUrl(token, path.basename(target)) } }
     }
   )
+}
+
+/**
+ * 容器根的资产 token。
+ *
+ * 与「单文件根」的区别只在 `root` 与 `allow` 的来源：单文件根由主进程从
+ * `path` 推导（`dirname` + 文件名），容器根由渲染层给出——因为容器的解压根是
+ * 主进程 `OPEN` 时创建的临时目录，渲染层从 `mindMapAssets` 拿到全量绝对路径，
+ * 它就是唯一的知情方。
+ *
+ * 为什么这不算「把授权交给被约束的一方」：token 里的 `root` 只可能是这台机器上
+ * 已存在的目录，而协议层还会做 `realpath` + 根内包含 + `allow` 三项校验。
+ * 伪造一个更大的根（比如工作区根）确实能扩大读取范围——所以额外要求
+ * `allow` 非空：要么显式列出每个文件名，要么给 `['*']`（只用于解压临时目录）。
+ * 渲染层那边只会给临时目录算根（见 `src/plugins/asset-host.ts`）。
+ */
+function signContainerAsset(
+  pluginId: string,
+  tabId: string,
+  root: string,
+  allow: string[],
+  entry?: string
+): { success: boolean; data?: { url: string }; error?: string } {
+  if (allow.length === 0) return { success: false, error: '容器根需要显式给出 allow 清单' }
+  if (!path.isAbsolute(root)) return { success: false, error: '容器根必须是绝对路径' }
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(root)
+  } catch {
+    return { success: false, error: '容器根不存在' }
+  }
+  if (!stat.isDirectory()) return { success: false, error: '容器根不是目录' }
+
+  let entryPath: string
+  try {
+    entryPath = resolveContainerEntry(allow, entry)
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : '入口无效' }
+  }
+
+  const payload = buildAssetTokenPayload({
+    pluginId,
+    tabId,
+    root,
+    allow,
+    ttlMs: ASSET_TOKEN_TTL_MS
+  })
+  const token = signAssetToken(payload, PLUGIN_ASSET_SECRET)
+  return { success: true, data: { url: buildAssetUrl(token, entryPath) } }
 }
 
 /** 给渲染层判断「某插件现在是否启用」用（不做 IO，读已扫出的状态文件） */

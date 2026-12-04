@@ -82,15 +82,11 @@ async function openResult(result: FileSearchResult): Promise<void> {
   close()
   const ok = await fileStore.openFile(result.file.path, { addToRecent: false, preview: true })
   if (!ok && fileStore.error) {
-    const { requestDialog } = await import('../../utils/dialog')
+    const { notifyError } = await import('../../stores/notification')
     const ext = result.file.name.includes('.')
       ? result.file.name.split('.').pop()!.toUpperCase()
       : result.file.name
-    await requestDialog({
-      title: '无法打开文件',
-      message: `暂不支持 ${ext} 类型文件打开`,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError(`暂不支持 ${ext} 类型文件打开`, fileStore.error)
   }
 }
 

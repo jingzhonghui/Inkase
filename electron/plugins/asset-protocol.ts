@@ -114,6 +114,83 @@ export function verifyAssetToken(
   return parsed
 }
 
+export interface SignAssetRequest {
+  pluginId: string
+  tabId: string
+  /** 单文件根：文件绝对路径（与 `root` 二选一） */
+  path?: string
+  /** 容器根：解包后的临时目录（与 `path` 二选一） */
+  root?: string
+  /** 容器根必须显式给出；`['*']` 表示整个 root 可读 */
+  allow?: string[]
+  /** token 存活毫秒数，由调用方给（默认 10 分钟） */
+  ttlMs?: number
+  /** 时间源，测试注入 */
+  now?: number
+}
+
+/**
+ * 把签发请求归一成 token 载荷。
+ *
+ * 两条来源互斥且**优先级明确**：给了 `root` 就是容器根，`path` 被忽略；
+ * 否则必须给 `path`，由它推导「单文件根」（`dirname` + 文件名）。
+ * 单文件根的 `allow` 若没给，就只放行那一个文件——调用方不需要重复写一遍。
+ */
+export function buildAssetTokenPayload(input: SignAssetRequest): AssetTokenPayload {
+  const ttlMs = input.ttlMs ?? 10 * 60 * 1000
+  const exp = (input.now ?? Date.now()) + ttlMs
+
+  if (typeof input.root === 'string' && input.root !== '') {
+    const allow = input.allow ?? []
+    if (allow.length === 0) throw new Error('容器根需要显式给出 allow 清单')
+    if (!path.isAbsolute(input.root)) throw new Error('容器根必须是绝对路径')
+    return {
+      v: 1,
+      pluginId: input.pluginId,
+      tabId: input.tabId,
+      root: path.resolve(input.root),
+      allow,
+      exp
+    }
+  }
+
+  if (typeof input.path !== 'string' || input.path === '') {
+    throw new Error('缺少 path 或 root')
+  }
+  const target = path.resolve(input.path)
+  return {
+    v: 1,
+    pluginId: input.pluginId,
+    tabId: input.tabId,
+    root: path.dirname(target),
+    allow: input.allow && input.allow.length > 0 ? input.allow : [path.basename(target)],
+    exp
+  }
+}
+
+/**
+ * 容器根的「入口路径」。
+ *
+ * 单文件根有天然入口（那个文件名）。容器根没有：`allow: ['*']` 时连唯一的
+ * 文件名都不存在，若照搬 `allow[0]` 就会造出 `.../<token>/*` 这种没有意义的
+ * URL。所以入口必须由调用方显式给出，且它本身也要在放行范围内。
+ */
+export function resolveContainerEntry(allow: string[], entry?: string): string {
+  if (typeof entry === 'string' && entry !== '') {
+    if (entry.includes('..') || entry.startsWith('/') || entry.includes('\\')) {
+      throw new Error('容器入口必须是相对路径')
+    }
+    if (!allow.includes('*') && !allow.includes(entry)) {
+      throw new Error('容器入口不在 allow 清单内')
+    }
+    return entry
+  }
+  // 没给入口时退到 allow[0]；`*` 没有唯一入口，拒绝而不是猜一个
+  const first = allow[0]
+  if (!first || first === '*') throw new Error('容器根需要显式的入口路径')
+  return first
+}
+
 /** 生成插件可用的 URL（宿主侧唯一构造点，测试与 handlers 共用） */
 export function buildAssetUrl(token: string, packPath: string): string {
   const trimmed = packPath.replace(/^\/+/, '')

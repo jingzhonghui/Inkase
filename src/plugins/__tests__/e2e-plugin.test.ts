@@ -64,6 +64,7 @@ describe('插件端到端', () => {
       'state.get',
       'state.set',
       'status.set',
+      'ui.notify',
       'zoom.set'
     ])
   })
