@@ -354,6 +354,46 @@ describe('plugin host · 容器资产', () => {
     )
   })
 
+  it('.mdx 的附件在 assets/attachments/ 下，kind=file 也要能列出来', async () => {
+    const ctx = setup(['asset:read'], {
+      containerAssets: {
+        assetMap: {
+          'assets/images/a.png': '/tmp/mdx-1/assets/images/a.png',
+          'assets/attachments/b.pdf': '/tmp/mdx-1/assets/attachments/b.pdf'
+        }
+      }
+    })
+
+    expect(await Promise.resolve(ctx.call('asset.list', { tabId: 't1', kind: 'file' }))).toEqual([
+      { src: 'assets/attachments/b.pdf', name: 'b.pdf', kind: 'file' }
+    ])
+  })
+
+  it('E_NOT_SAVED 的称呼跟着容器类型走（默认「文档」，导图保留原文案）', async () => {
+    const asDocument = setup(['asset:read'], { containerAssets: { assetMap: null } })
+    await expect(
+      Promise.resolve(
+        asDocument.call('asset.url', { tabId: 't1', packPath: 'assets/images/a.png' })
+      )
+    ).rejects.toMatchObject({
+      code: 'E_NOT_SAVED',
+      message: '请先保存文档再插入资源'
+    })
+
+    const asMindMap = setup(['asset:read'], {
+      containerAssets: { assetMap: null },
+      containerLabel: '导图'
+    })
+    await expect(
+      Promise.resolve(
+        asMindMap.call('asset.url', { tabId: 't1', packPath: 'assets/images/a.png' })
+      )
+    ).rejects.toMatchObject({
+      code: 'E_NOT_SAVED',
+      message: '请先保存导图再插入资源'
+    })
+  })
+
   it('asset.list 只列 assets/ 下条目，可按类型过滤', async () => {
     const { call } = containerSetup()
     expect(await Promise.resolve(call('asset.list', { tabId: 't1' }))).toEqual([

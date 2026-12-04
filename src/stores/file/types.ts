@@ -60,6 +60,15 @@ export interface TabInfo {
    * `.inkmind` 这张表是空的，只看它会以为文档没保存，从而拒绝插入第一张图片。
    */
   mindMapAssetRoot?: string
+  /**
+   * `.mdx` 容器的资源映射：包内路径 → 解压后的绝对路径。
+   *
+   * 与 `mindMapAssets` 同形，但 `.mdx` 的资产清单（`mdx.json`）由内核持有，
+   * 这里只供插件按包内路径读取（`asset.url` / `asset.list`）。
+   */
+  mdxAssets?: Record<string, string>
+  /** `.mdx` 容器的解压目录（绝对路径）；含义与 `mindMapAssetRoot` 相同 */
+  mdxAssetRoot?: string
   /** 上次阅读位置（切换标签页/编辑模式时保存、切回时恢复；关闭标签即丢弃） */
   savedEditorPosition?: {
     /** 滚动容器纵向偏移 */

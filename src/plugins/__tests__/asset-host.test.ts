@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizePackPath, resolveAssetRoot } from '../asset-host'
+import { normalizePackPath, resolveAssetRoot, resolveTabContainerAssets } from '../asset-host'
 
 describe('plugin asset host · 解压根推导', () => {
   it('按包内路径逐段对齐，反推解压目录', () => {
@@ -85,5 +85,49 @@ describe('plugin asset host · 包内路径归一', () => {
     ]) {
       expect(normalizePackPath(bad)).toBeNull()
     }
+  })
+})
+
+describe('plugin asset host · 按标签格式选资产表', () => {
+  it('思维导图用 mindMap 字段，.mdx 用 mdx 字段', () => {
+    expect(
+      resolveTabContainerAssets({
+        fileInfo: { format: 'mindmap' },
+        mindMapAssets: { 'assets/images/a.png': '/tmp/inkmind-1/assets/images/a.png' },
+        mindMapAssetRoot: '/tmp/inkmind-1'
+      })
+    ).toEqual({
+      assetMap: { 'assets/images/a.png': '/tmp/inkmind-1/assets/images/a.png' },
+      root: '/tmp/inkmind-1'
+    })
+
+    expect(
+      resolveTabContainerAssets({
+        fileInfo: { format: 'mdx' },
+        mdxAssets: { 'assets/images/b.png': '/tmp/mdx-1/assets/images/b.png' },
+        mdxAssetRoot: '/tmp/mdx-1'
+      })
+    ).toEqual({
+      assetMap: { 'assets/images/b.png': '/tmp/mdx-1/assets/images/b.png' },
+      root: '/tmp/mdx-1'
+    })
+  })
+
+  it('非容器格式（PDF / 纯文本）不注入资产表，否则会被当成「未保存的容器」', () => {
+    expect(resolveTabContainerAssets({ fileInfo: { format: 'pdf' } })).toBeUndefined()
+    expect(resolveTabContainerAssets({ fileInfo: { format: 'markdown' } })).toBeUndefined()
+    expect(resolveTabContainerAssets(null)).toBeUndefined()
+    expect(resolveTabContainerAssets(undefined)).toBeUndefined()
+  })
+
+  it('容器标签还没有资产表时给 null（区分「未保存」与「不是容器」）', () => {
+    expect(resolveTabContainerAssets({ fileInfo: { format: 'mdx' } })).toEqual({
+      assetMap: null,
+      root: undefined
+    })
+    expect(resolveTabContainerAssets({ fileInfo: { format: 'mindmap' } })).toEqual({
+      assetMap: null,
+      root: undefined
+    })
   })
 })

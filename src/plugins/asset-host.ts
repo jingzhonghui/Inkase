@@ -1,5 +1,5 @@
 /**
- * 插件资产宿主：容器类文档（`.inkmind` / 未来的 `.mdx`）的资产访问
+ * 插件资产宿主：容器类文档（`.inkmind` / `.mdx`）的资产访问
  *
  * 为什么单独一层：`asset.url` 对单文件文档（PDF）只需要「那一个文件」的 token，
  * 逻辑一共十行；容器文档则要区分「哪个包内路径」「根在哪」「允许读哪些」，
@@ -103,4 +103,38 @@ export function normalizePackPath(raw: unknown): string | null {
   if (segments.some((segment) => segment === '..' || segment === '')) return null
   if (!trimmed.startsWith(ASSETS_PREFIX)) return null
   return trimmed
+}
+
+/** 插件宿主需要从标签上取的最小字段（避免引入整个 TabInfo 类型） */
+export interface TabContainerSource {
+  fileInfo?: { format?: string } | null
+  mindMapAssets?: Record<string, string>
+  mindMapAssetRoot?: string
+  mdxAssets?: Record<string, string>
+  mdxAssetRoot?: string
+}
+
+export interface TabContainerAssets {
+  assetMap: Record<string, string> | null
+  root?: string
+}
+
+/**
+ * 按标签格式选出容器资产表。
+ *
+ * 只有真正的容器格式才注入：`mindmap` 与 `mdx`。其它格式（PDF、纯文本）
+ * 必须返回 `undefined`——注入一个空表会被 `containerRoot()` 当成
+ * 「还没保存的容器」，`asset.url('__document__')` 直接报 `E_NOT_SAVED`。
+ */
+export function resolveTabContainerAssets(
+  tab: TabContainerSource | null | undefined
+): TabContainerAssets | undefined {
+  const format = tab?.fileInfo?.format
+  if (format === 'mindmap') {
+    return { assetMap: tab?.mindMapAssets ?? null, root: tab?.mindMapAssetRoot }
+  }
+  if (format === 'mdx') {
+    return { assetMap: tab?.mdxAssets ?? null, root: tab?.mdxAssetRoot }
+  }
+  return undefined
 }

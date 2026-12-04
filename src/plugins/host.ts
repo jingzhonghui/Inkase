@@ -149,6 +149,8 @@ export interface CreatePluginHostOptions {
    * 单文件路径，后者报 `E_NOT_SAVED`。
    */
   containerAssets?: { assetMap: Record<string, string> | null; root?: string }
+  /** 容器文档的称呼，只用于「尚未保存」提示（默认「文档」） */
+  containerLabel?: string
   /** 容器资产的增删另存；不注入时 `asset.add/remove/saveAs/openExternal` 报 E_NOT_IMPLEMENTED */
   containerApi?: ContainerAssetApi
   /** 插件发布侧栏大纲（PDF 目录） */
@@ -378,6 +380,11 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     return resolveAssetRoot(assets.assetMap, assets.root) ?? 'unsaved'
   }
 
+  /** 「容器还没保存」的统一拒绝；称呼跟着容器类型走（导图 / 文档） */
+  function notSaved(): never {
+    throw { code: 'E_NOT_SAVED', message: `请先保存${opts.containerLabel ?? '文档'}再插入资源` }
+  }
+
   /** 把容器资产操作的失败统一翻译成带 code 的拒绝 */
   function assetError(prefix: string, error: string): never {
     throw { code: 'E_ASSET_FORBIDDEN', message: `${prefix}：${error}` }
@@ -422,9 +429,7 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
   handle('asset.url', async (params) => {
     const tabId = resolveTabId(params, opts.tabId)
     const root = containerRoot()
-    if (root === 'unsaved') {
-      throw { code: 'E_NOT_SAVED', message: '请先保存导图再插入资源' }
-    }
+    if (root === 'unsaved') notSaved()
     if (typeof root !== 'string') {
       // 容器根：插件按包内路径要；`__document__` 对容器没有意义，按非法路径拒掉
       const packPath = normalizePackPath(params.packPath)
@@ -466,14 +471,20 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     if (root === 'single') {
       throw { code: 'E_NOT_IMPLEMENTED', message: '当前文档不是容器格式' }
     }
-    if (root === 'unsaved') {
-      throw { code: 'E_NOT_SAVED', message: '请先保存导图再插入资源' }
-    }
+    if (root === 'unsaved') notSaved()
     if (!root) return []
     const kind = params.kind === 'image' || params.kind === 'file' ? params.kind : null
-    const prefix = kind === 'image' ? 'assets/images/' : kind === 'file' ? 'assets/files/' : 'assets/'
+    // `kind=file` 要同时认两种容器的附件目录：
+    // `.inkmind` 用 `assets/files/`，`.mdx` 用 `assets/attachments/`。
+    const matchesKind = (item: string): boolean => {
+      if (kind === 'image') return item.startsWith('assets/images/')
+      if (kind === 'file') {
+        return item.startsWith('assets/files/') || item.startsWith('assets/attachments/')
+      }
+      return item.startsWith('assets/')
+    }
     return root.packPaths
-      .filter((item) => item.startsWith(prefix))
+      .filter(matchesKind)
       .map((packPath) => ({
         src: packPath,
         name: packPath.split('/').pop() ?? packPath,
@@ -487,11 +498,9 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
       throw { code: 'E_NOT_IMPLEMENTED', message: '宿主未实现资产写入' }
     }
     const documentPath = opts.documentPath
-    if (!documentPath) throw { code: 'E_NOT_SAVED', message: '请先保存导图再插入资源' }
+    if (!documentPath) notSaved()
     const root = containerRoot()
-    if (root === 'unsaved') {
-      throw { code: 'E_NOT_SAVED', message: '请先保存导图再插入资源' }
-    }
+    if (root === 'unsaved') notSaved()
     const kind = params.kind === 'file' ? 'file' : 'image'
     const result = await opts.containerApi.add({
       pluginId: opts.pluginId,
@@ -509,7 +518,7 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
       throw { code: 'E_NOT_IMPLEMENTED', message: '宿主未实现资产写入' }
     }
     const documentPath = opts.documentPath
-    if (!documentPath) throw { code: 'E_NOT_SAVED', message: '请先保存导图再插入资源' }
+    if (!documentPath) notSaved()
     const packPath = normalizePackPath(params.packPath)
     if (!packPath) throw { code: 'E_BAD_REQUEST', message: '包内路径无效' }
     const result = await opts.containerApi.remove({ documentPath, packPath })
@@ -523,7 +532,7 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
       throw { code: 'E_NOT_IMPLEMENTED', message: '宿主未实现资产写入' }
     }
     const documentPath = opts.documentPath
-    if (!documentPath) throw { code: 'E_NOT_SAVED', message: '请先保存导图再插入资源' }
+    if (!documentPath) notSaved()
     const packPath = normalizePackPath(params.packPath)
     if (!packPath) throw { code: 'E_BAD_REQUEST', message: '包内路径无效' }
     const suggestedName =
@@ -541,7 +550,7 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
       throw { code: 'E_NOT_IMPLEMENTED', message: '宿主未实现资产写入' }
     }
     const documentPath = opts.documentPath
-    if (!documentPath) throw { code: 'E_NOT_SAVED', message: '请先保存导图再插入资源' }
+    if (!documentPath) notSaved()
     const packPath = normalizePackPath(params.packPath)
     if (!packPath) throw { code: 'E_BAD_REQUEST', message: '包内路径无效' }
     const result = await opts.containerApi.openExternal({ documentPath, packPath })

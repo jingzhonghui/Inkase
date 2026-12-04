@@ -20,6 +20,7 @@ import {
   type PluginChannel
 } from '../../plugins/channel'
 import { createPluginHost, type PluginHost } from '../../plugins/host'
+import { resolveTabContainerAssets } from '../../plugins/asset-host'
 import type { MenuSelection, PluginMenuItem } from '../../plugins/menu'
 import { createDocumentBroker } from '../../plugins/document-broker'
 import PluginMenuLayer from './PluginMenuLayer.vue'
@@ -301,15 +302,13 @@ function createHost(target: PluginChannel): PluginHost | null {
     tabId: props.tabId,
     capabilities: new Set(props.capabilities),
     broker,
-    // 单文件文档才有磁盘路径可读；容器类（`.inkmind`）走 `containerAssets`。
+    // 容器文档（`.inkmind` / `.mdx`）走 `containerAssets`；单文件文档才有磁盘路径可读。
     documentPath: tab?.fileInfo?.path,
     signAsset: (input) => api.signPluginAsset(input),
-    // 容器文档：`mindMapAssets` 是「包内路径 → 解压后绝对路径」，插件只认前者；
-    // `mindMapAssetRoot` 是解压目录本身——刚保存、还没插过资源的包 assetMap 是空的，
-    // 没有它就会被当成「未保存」，连第一张图都插不进去
-    containerAssets: tab
-      ? { assetMap: tab.mindMapAssets ?? null, root: tab.mindMapAssetRoot }
-      : undefined,
+    // 容器资产的表与解压根按格式选：思维导图用 `mindMapAssets`，`.mdx` 用 `mdxAssets`。
+    // 非容器格式必须给 undefined——空表会被当成「未保存的容器」。
+    containerAssets: resolveTabContainerAssets(tab),
+    containerLabel: tab?.fileInfo?.format === 'mindmap' ? '导图' : '文档',
     containerApi: {
       add: async ({ documentPath, kind }) => {
         const result = await api.addMindMapAsset(documentPath, kind)

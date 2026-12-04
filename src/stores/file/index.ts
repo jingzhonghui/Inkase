@@ -730,6 +730,11 @@ export const useFileStore = defineStore('file', () => {
           tab.mindMapAssets = (result.data.assetMap as Record<string, string> | undefined) ?? {}
           tab.mindMapAssetRoot = result.data.assetRoot as string | undefined
         }
+        // `.mdx` 也是容器：同一套资产表，供插件只读访问图片/附件
+        if (format === 'mdx') {
+          tab.mdxAssets = (result.data.assetMap as Record<string, string> | undefined) ?? {}
+          tab.mdxAssetRoot = result.data.assetRoot as string | undefined
+        }
         tab.fileInfo = {
           path: fPath,
           name: fPath.split(/[/\\]/).pop() || '未命名.mdx',

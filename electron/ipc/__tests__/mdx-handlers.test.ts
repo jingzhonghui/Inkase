@@ -3,6 +3,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { readArchive, writeArchive } from '../../mindmap/inkmind-archive'
+import { createMdxDocument } from '../../mdx/schema'
+import { saveMdx } from '../../mdx/writer'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
 
@@ -133,6 +135,53 @@ describe('mdx file handlers', () => {
     const filePath = makeFile('doc.mdx', '# not a zip\n')
     const result = await call(IPC_CHANNELS.FILE.OPEN, filePath, false)
     expect(result.success).toBe(false)
+  })
+
+  it('opens a .mdx container with its assets map and root', async () => {
+    registerMdxHandlers()
+    const filePath = path.join(newDir(), 'doc.mdx')
+
+    const document = createMdxDocument('doc', '# hi')
+    document.assets.images.push({
+      id: 'img_1',
+      filename: 'a.png',
+      path: 'assets/images/a.png',
+      mime_type: 'image/png',
+      size: 4,
+      checksum: 'x'
+    })
+    document.assets.attachments = [
+      {
+        id: 'att_1',
+        filename: 'b.pdf',
+        path: 'assets/attachments/b.pdf',
+        mime_type: 'application/pdf',
+        size: 4,
+        checksum: 'y'
+      }
+    ]
+    const assetsData = new Map([
+      ['assets/images/a.png', Buffer.from([0x89, 0x50, 0x4e, 0x47])],
+      ['assets/attachments/b.pdf', Buffer.from('%PDF')]
+    ])
+    expect((await saveMdx(filePath, document, assetsData)).success).toBe(true)
+
+    const result = await call(IPC_CHANNELS.FILE.OPEN, filePath, false)
+    expect(result.success).toBe(true)
+    const data = result.data as {
+      format?: string
+      assetMap?: Record<string, string>
+      assetRoot?: string
+    }
+
+    expect(data.format).toBe('mdx')
+    // 图片与附件都能被插件按包内路径取到，值是解压后的绝对路径
+    expect(path.isAbsolute(data.assetMap?.['assets/images/a.png'] ?? '')).toBe(true)
+    expect(path.isAbsolute(data.assetMap?.['assets/attachments/b.pdf'] ?? '')).toBe(true)
+    expect(path.isAbsolute(data.assetRoot ?? '')).toBe(true)
+    // 容器元数据与正文不属于「资产」，不能出现在表里
+    expect(data.assetMap?.['mdx.json']).toBeUndefined()
+    expect(data.assetMap?.['content.md']).toBeUndefined()
   })
 
   it('saves plain text to a non-mdx file (.gitignore)', async () => {
