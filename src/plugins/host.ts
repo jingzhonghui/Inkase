@@ -10,10 +10,11 @@
  * 2. 资产 URL 由主进程签发 token（`inkase-asset://`），渲染层拿不到任意路径。
  * 3. 标签级状态按「插件 + 标签 + key」隔离，换插件读不到同一份。
  */
-import type { PluginCapability } from '../../shared/plugins/manifest'
+import type { PluginCapability, PluginTier } from '../../shared/plugins/manifest'
 import { METHOD_CAPABILITIES, type PluginChannel } from './channel'
 import type { DocumentBroker } from './document-broker'
 import { normalizePackPath, resolveAssetRoot, type AssetRootInfo } from './asset-host'
+import { capabilityLabel, decideGrant, type GrantChoice, type GrantState } from './grant'
 import {
   normalizeMenuItems,
   resolveMenuSelection,
@@ -137,6 +138,18 @@ export interface CreatePluginHostOptions {
   pluginId: string
   tabId: string
   capabilities: ReadonlySet<string>
+  /**
+   * 信任分级。`unverified` 的敏感能力要经授权；`builtin` 一律放行。
+   *
+   * 必填：调用方（`PluginEditorHost`）必须显式给出，避免「忘了传就默认可信」。
+   */
+  tier: PluginTier
+  /** 实时读取当前落盘的授权结论（每次调用都读，改授权对已打开标签立即生效） */
+  getGrant?: (capability: PluginCapability) => GrantState | undefined
+  /** `ask` 时询问用户；未注入按拒绝处理 */
+  requestGrant?: (capability: PluginCapability) => Promise<GrantChoice>
+  /** 拒绝上报（审计） */
+  onDenied?: (method: string, error: { code: string; message: string }) => void
   broker: DocumentBroker
   /** 当前标签对应的磁盘文件；容器类文档为空（v1 只有 PDF 这类单文件需要） */
   documentPath?: string
@@ -317,7 +330,23 @@ function normalizePickFilters(raw: unknown): Array<{ name: string; extensions: s
 export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
   const disposers: Array<() => void> = []
 
-  /** 注册一个受能力保护的方法 */
+  /** 拒绝上报（审计旁路） */
+  function reportDenied(method: string, error: { code: string; message: string }): void {
+    try {
+      opts.onDenied?.(method, error)
+    } catch {
+      // 审计写失败不影响拒绝
+    }
+  }
+
+  /**
+   * 注册一个受能力保护的方法。
+   *
+   * 三道关，顺序不能变：
+   * 1. 方法未声明能力 / 未知方法 → `E_PERMISSION`；
+   * 2. `unverified` 插件的敏感能力 → `decideGrant`；`deny` 直接拒，`ask` 询问；
+   * 3. 执行处理器。
+   */
   function handle<T>(
     method: string,
     handler: (params: Record<string, unknown>) => T | Promise<T>
@@ -325,7 +354,38 @@ export function createPluginHost(opts: CreatePluginHostOptions): PluginHost {
     disposers.push(
       opts.channel.onRequest(method, async (params) => {
         const violation = ensureCapability(method, opts.capabilities)
-        if (violation) throw violation
+        if (violation) {
+          reportDenied(method, violation)
+          throw violation
+        }
+
+        const required = METHOD_CAPABILITIES[method] as PluginCapability | null
+        if (required !== null) {
+          const decision = decideGrant({
+            tier: opts.tier,
+            capability: required,
+            granted: opts.getGrant?.(required)
+          })
+          if (decision === 'deny') {
+            const error = deny(`插件未获授权：${capabilityLabel(required)}`)
+            reportDenied(method, error)
+            throw error
+          }
+          if (decision === 'ask') {
+            let choice: GrantChoice = 'deny'
+            try {
+              choice = opts.requestGrant ? await opts.requestGrant(required) : 'deny'
+            } catch {
+              choice = 'deny'
+            }
+            if (choice === 'deny') {
+              const error = deny(`插件未获授权：${capabilityLabel(required)}`)
+              reportDenied(method, error)
+              throw error
+            }
+          }
+        }
+
         return handler((params ?? {}) as Record<string, unknown>)
       })
     )

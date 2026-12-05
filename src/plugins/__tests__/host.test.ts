@@ -42,6 +42,8 @@ function setup(
     pluginId: 'acme.pdf',
     tabId: 't1',
     capabilities: new Set(capabilities),
+    // 既有用例默认按可信插件跑；授权相关用例会显式覆盖成 unverified
+    tier: 'builtin',
     broker,
     documentPath: 'C:/docs/a.pdf',
     signAsset,
@@ -464,5 +466,114 @@ describe('plugin host · 容器资产', () => {
       Promise.resolve(call('asset.add', { tabId: 't1', kind: 'image' }))
     ).rejects.toMatchObject({ code: 'E_PERMISSION' })
     expect(api.add).not.toHaveBeenCalled()
+  })
+})
+
+describe('plugin host 授权（批次 B）', () => {
+  const writeParams = {
+    tabId: 't1',
+    content: 'v2',
+    baseRevision: 0,
+    contentHash: ''
+  }
+
+  function writeSetup(extra: Partial<CreatePluginHostOptions>) {
+    return setup(['document:read', 'document:write'], { tier: 'unverified', ...extra })
+  }
+
+  it('unverified 插件首次写文档前询问，允许一次放行且不落盘', async () => {
+    const requestGrant = vi.fn(async () => 'once' as const)
+    const setGrantLike = vi.fn()
+    const { call, broker } = writeSetup({ requestGrant, getGrant: () => undefined })
+    const first = broker.read('t1')!
+    await expect(
+      Promise.resolve(
+        call('document.write', {
+          ...writeParams,
+          contentHash: first.contentHash,
+          baseRevision: first.revision
+        })
+      )
+    ).resolves.toEqual({ ok: true, revision: 1 })
+    expect(requestGrant).toHaveBeenCalledWith('document:write')
+    expect(setGrantLike).not.toHaveBeenCalled()
+  })
+
+  it('拒绝授权时写文档抛 E_PERMISSION 且不写入', async () => {
+    const denied = vi.fn()
+    const requestGrant = vi.fn(async () => 'deny' as const)
+    const { call, broker } = writeSetup({
+      requestGrant,
+      getGrant: () => undefined,
+      // 供 reportDenied 观察（host 直接调 onDenied）
+      onDenied: denied
+    })
+    const first = broker.read('t1')!
+    await expect(
+      Promise.resolve(
+        call('document.write', {
+          ...writeParams,
+          contentHash: first.contentHash,
+          baseRevision: first.revision
+        })
+      )
+    ).rejects.toMatchObject({ code: 'E_PERMISSION' })
+    expect(broker.read('t1')!.content).toBe('v1')
+    expect(denied).toHaveBeenCalled()
+  })
+
+  it('已落盘 always 时不再询问', async () => {
+    const requestGrant = vi.fn(async () => 'once' as const)
+    const { call, broker } = writeSetup({ requestGrant, getGrant: () => 'always' })
+    const first = broker.read('t1')!
+    await Promise.resolve(
+      call('document.write', {
+        ...writeParams,
+        contentHash: first.contentHash,
+        baseRevision: first.revision
+      })
+    )
+    expect(requestGrant).not.toHaveBeenCalled()
+  })
+
+  it('已落盘 denied 时直接拒绝，不询问', async () => {
+    const requestGrant = vi.fn(async () => 'always' as const)
+    const { call } = writeSetup({ requestGrant, getGrant: () => 'denied' })
+    await expect(
+      Promise.resolve(call('document.write', { ...writeParams }))
+    ).rejects.toMatchObject({ code: 'E_PERMISSION' })
+    expect(requestGrant).not.toHaveBeenCalled()
+  })
+
+  it('builtin 插件不询问敏感能力', async () => {
+    const requestGrant = vi.fn(async () => 'deny' as const)
+    const { call } = setup(['document:read', 'document:write'], {
+      tier: 'builtin',
+      requestGrant,
+      getGrant: () => undefined
+    })
+    // 只确认没有因为授权被拦（写入参数本身可能因哈希不符返回冲突，但那已经过了授权关）
+    await Promise.resolve(call('document.write', { ...writeParams }))
+    expect(requestGrant).not.toHaveBeenCalled()
+  })
+
+  it('getGrant 换值后立即按新授权判定（不需要重建 host）', async () => {
+    let granted: 'always' | 'denied' | undefined = 'denied'
+    const { call, broker } = writeSetup({ getGrant: () => granted })
+    await expect(
+      Promise.resolve(call('document.write', { ...writeParams }))
+    ).rejects.toMatchObject({ code: 'E_PERMISSION' })
+
+    granted = 'always'
+    const first = broker.read('t1')!
+    await expect(
+      Promise.resolve(
+        call('document.write', {
+          ...writeParams,
+          contentHash: first.contentHash,
+          baseRevision: first.revision
+        })
+      )
+    ).resolves.toEqual({ ok: true, revision: 1 })
   })
 })

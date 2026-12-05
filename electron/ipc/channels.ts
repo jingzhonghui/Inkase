@@ -222,6 +222,22 @@ export const IPC_CHANNELS = {
     RELOAD: 'plugin:reload',
     /** invoke({ pluginId, tabId, path, allow }) → { url }；资产 token 只在这里签发 */
     ASSET_URL: 'plugin:assetUrl',
+    /** invoke() → 打开文件框、预检并暂存；渲染层确认后再 INSTALL_CONFIRM */
+    INSTALL: 'plugin:install',
+    /** invoke({ pendingId }) → 落盘并重扫；调用前渲染层已过标签门禁 */
+    INSTALL_CONFIRM: 'plugin:installConfirm',
+    /** invoke({ pendingId }) → 丢弃暂存 */
+    INSTALL_CANCEL: 'plugin:installCancel',
+    /** invoke({ id }) → 卸载未审核插件（主进程校验目录归属） */
+    UNINSTALL: 'plugin:uninstall',
+    /** invoke({ id, capability, value }) → 设置/清除授权 */
+    GRANT_SET: 'plugin:grantSet',
+    /** invoke({ id }) → 清空该插件全部授权 */
+    GRANT_RESET: 'plugin:grantReset',
+    /** invoke() → 在文件管理器中定位审计日志 */
+    REVEAL_AUDIT: 'plugin:revealAudit',
+    /** invoke({ pluginId, action, result, tabId?, detail? }) → 追加审计（渲染层上报） */
+    AUDIT: 'plugin:audit',
     /**
      * 系统能力：剪贴板 / 外部链接 / 用户选文件。
      *

@@ -57,6 +57,7 @@ import {
   resolvePluginDir
 } from './plugins/handlers'
 import { registerPluginProtocol, registerPluginSchemePrivileges } from './plugins/protocol'
+import { appendAudit } from './plugins/audit'
 import { registerPluginCapabilityHandlers } from './ipc/plugin-capability-handlers'
 import {
   registerAssetProtocol,
@@ -513,7 +514,15 @@ async function bootstrap(): Promise<void> {
     registerAssetProtocol({
       secret: ASSET_TOKEN_SECRET,
       realpath: (p) => fs.realpathSync(p),
-      isWithinRoot: (root, target) => isPathWithinRoot(root, target)
+      isWithinRoot: (root, target) => isPathWithinRoot(root, target),
+      // 403 写审计（旁路，失败不影响响应）
+      onDenied: (detail) =>
+        appendAudit(join(app.getPath('userData'), 'logs', 'plugin-audit.jsonl'), {
+          pluginId: 'asset',
+          action: 'asset-denied',
+          result: '403',
+          detail: detail.slice(0, 300)
+        })
     })
 
     // 注册同步 IPC handlers

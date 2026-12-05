@@ -60,4 +60,43 @@ describe('plugin channel', () => {
     } as MessageEvent)
     expect(spy).not.toHaveBeenCalled()
   })
+
+  it('未声明能力的调用触发 onDenied（审计钩子）', async () => {
+    const onDenied = vi.fn()
+    const ch = createPluginChannel({
+      iframe: fakeIframe,
+      pluginId: 'p',
+      capabilities: new Set(),
+      post: vi.fn(),
+      onDenied
+    })
+    await expect(ch.call('document.write', {})).rejects.toMatchObject({ code: 'E_PERMISSION' })
+    expect(onDenied).toHaveBeenCalledWith(
+      'document.write',
+      expect.objectContaining({ code: 'E_PERMISSION' })
+    )
+  })
+
+  it('未知方法的 request 帧触发 onDenied 并回 E_NOT_IMPLEMENTED', () => {
+    const post = vi.fn()
+    const onDenied = vi.fn()
+    const ch = createPluginChannel({
+      iframe: fakeIframe,
+      pluginId: 'p',
+      capabilities: new Set(),
+      post,
+      onDenied
+    })
+    ch.handleMessage({
+      source: fakeIframe.contentWindow,
+      data: { kind: 'request', id: '1', method: 'nope.method', params: {} }
+    } as MessageEvent)
+    expect(onDenied).toHaveBeenCalledWith(
+      'nope.method',
+      expect.objectContaining({ code: 'E_NOT_IMPLEMENTED' })
+    )
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'response', ok: false, id: '1' })
+    )
+  })
 })

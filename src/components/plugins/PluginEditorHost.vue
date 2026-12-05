@@ -25,12 +25,20 @@ import type { MenuSelection, PluginMenuItem } from '../../plugins/menu'
 import { createDocumentBroker } from '../../plugins/document-broker'
 import PluginMenuLayer from './PluginMenuLayer.vue'
 import { useFileStore, type PluginExportImageRequest } from '../../stores/file'
+import { usePluginStore } from '../../stores/plugins'
 import { notify } from '../../stores/notification'
 import { useOutlineStore } from '../../stores/outline'
 import { MINDMAP_ZOOM_PROFILE, PDF_ZOOM_PROFILE, useZoomStore } from '../../stores/zoom'
 import { registerDocumentFlusher } from '../../utils/documents/flush'
 import { hashDocumentContent } from '../../utils/ai/document-revision'
 import { isMindMapFormat } from '../../types/mdx'
+import { dialogState, requestDialog } from '../../utils/dialog'
+import {
+  capabilityLabel,
+  ONCE_GRANTABLE,
+  type GrantChoice
+} from '../../plugins/grant'
+import type { PluginCapability } from '../../../shared/plugins/manifest'
 
 const props = withDefaults(
   defineProps<{
@@ -59,6 +67,91 @@ let handshakeTimer: ReturnType<typeof setTimeout> | null = null
 const fileStore = useFileStore()
 const outlineStore = useOutlineStore()
 const zoomStore = useZoomStore()
+const pluginStore = usePluginStore()
+
+/* ------------------------------ 授权与审计 ------------------------------ */
+
+/** 当前插件在列表里的最新一条（tier / grants 都从这里实时读） */
+function pluginMeta(): ReturnType<typeof usePluginStore>['items'][number] | undefined {
+  return pluginStore.items.find((item) => item.id === props.pluginId)
+}
+
+/** 审计上报：旁路，失败不影响主流程 */
+function audit(entry: {
+  action: 'install' | 'uninstall' | 'grant' | 'deny' | 'asset-denied' | 'load-error'
+  result: string
+  detail?: string
+}): void {
+  void window.electronAPI?.auditPlugin?.({
+    pluginId: props.pluginId,
+    tabId: props.tabId,
+    ...entry
+  })
+}
+
+/** 方法被拒（能力未声明 / 授权拒绝 / 未知方法）时上报 */
+function reportDenied(method: string, error: { code: string; message: string }): void {
+  audit({ action: 'deny', result: error.code, detail: `${method}：${error.message}` })
+}
+
+/**
+ * 同一「插件 + 能力」的授权请求在途缓存。
+ *
+ * `document.write` 由 autosave 高频触发，弹窗还开着时后续请求必须复用同一个
+ * Promise，否则会叠出多个 `requestDialog`（单例），前一个永远不 resolve。
+ */
+const grantInFlight = new Map<PluginCapability, Promise<GrantChoice>>()
+
+async function askGrant(capability: PluginCapability): Promise<GrantChoice> {
+  const existing = grantInFlight.get(capability)
+  if (existing) return existing
+
+  const pending = (async (): Promise<GrantChoice> => {
+    // 已经有别的确认框开着：单例会互相覆盖，直接拒绝，不排队
+    if (dialogState.visible) {
+      audit({ action: 'grant', result: 'denied', detail: `${capability}（其它对话框占用）` })
+      return 'deny'
+    }
+    const plugin = pluginMeta()
+    const name = plugin?.name ?? props.pluginId
+    const buttons = ONCE_GRANTABLE.has(capability)
+      ? [
+          { label: '允许一次', value: 1 },
+          { label: '始终允许', value: 2 },
+          { label: '拒绝', value: 0, primary: true }
+        ]
+      : [
+          { label: '始终允许', value: 2 },
+          { label: '拒绝', value: 0, primary: true }
+        ]
+    const choice = await requestDialog({
+      title: `插件请求权限：${name}`,
+      message: `该插件想${capabilityLabel(capability)}。`,
+      detail: '本地插件未经过审核，请确认来源可信。',
+      buttons
+    })
+
+    if (choice === 1) {
+      audit({ action: 'grant', result: 'once', detail: capability })
+      return 'once'
+    }
+    if (choice === 2) {
+      await pluginStore.setGrant(props.pluginId, capability, 'always')
+      audit({ action: 'grant', result: 'always', detail: capability })
+      return 'always'
+    }
+    await pluginStore.setGrant(props.pluginId, capability, 'denied')
+    audit({ action: 'grant', result: 'denied', detail: capability })
+    return 'deny'
+  })()
+
+  grantInFlight.set(capability, pending)
+  try {
+    return await pending
+  } finally {
+    grantInFlight.delete(capability)
+  }
+}
 
 /**
  * 状态栏缩放用哪套能力表。
@@ -168,6 +261,7 @@ function fail(reason: unknown): void {
   clearHandshakeTimer()
   state.value = 'error'
   errorText.value = describeError(reason)
+  audit({ action: 'load-error', result: errorText.value })
 }
 
 /**
@@ -301,6 +395,10 @@ function createHost(target: PluginChannel): PluginHost | null {
     pluginId: props.pluginId,
     tabId: props.tabId,
     capabilities: new Set(props.capabilities),
+    tier: pluginMeta()?.tier ?? 'unverified',
+    getGrant: (capability) => pluginMeta()?.grants?.[capability],
+    requestGrant: askGrant,
+    onDenied: reportDenied,
     broker,
     // 容器文档（`.inkmind` / `.mdx`）走 `containerAssets`；单文件文档才有磁盘路径可读。
     documentPath: tab?.fileInfo?.path,
@@ -451,7 +549,8 @@ function createChannel(): void {
     iframe: frame,
     pluginId: props.pluginId,
     capabilities: new Set(props.capabilities),
-    post: (rpcFrame) => frame.contentWindow?.postMessage(rpcFrame, '*')
+    post: (rpcFrame) => frame.contentWindow?.postMessage(rpcFrame, '*'),
+    onDenied: reportDenied
   })
   host = createHost(channel)
   window.addEventListener('message', channel.handleMessage)

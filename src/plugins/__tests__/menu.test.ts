@@ -193,6 +193,7 @@ function hostWithMenu(onMenu: CreatePluginHostOptions['onMenu']) {
     pluginId: 'inkase.mindmap',
     tabId: 't1',
     capabilities: new Set(['ui:menu']),
+    tier: 'builtin',
     broker: createDocumentBroker({ applyContent: vi.fn(), applyDirty: vi.fn() } as never),
     signAsset: vi.fn(),
     onMenu

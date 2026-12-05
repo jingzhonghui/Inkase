@@ -7,7 +7,7 @@
  * 沿用既有约定：统一返回 `{ success, data?, error? }`，单个插件的问题进
  * `data` 的 `error` 字段，不会让整条通道失败。
  */
-import { app, ipcMain, shell } from 'electron'
+import { app, ipcMain, shell, dialog } from 'electron'
 import * as fsp from 'node:fs/promises'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -20,9 +20,20 @@ import { toPluginListItems, selectEnabledPlugins, type PluginListItem } from './
 import {
   isPluginEnabled,
   readPluginState,
+  setGrant,
   writePluginState,
+  type GrantState,
   type PluginStateFile
 } from './state-store'
+import { appendAudit } from './audit'
+import {
+  cleanupStaleStaging,
+  commitInstall,
+  discardInstall,
+  prepareInstall,
+  type PreparedInstall
+} from './installer'
+import { isPathWithinRoot } from '../workspace/workspace-authorization'
 import {
   buildAssetTokenPayload,
   buildAssetUrl,
@@ -62,6 +73,32 @@ function userPluginDir(): string {
 /** 启用状态文件：与插件目录分开，插件被整体替换时用户选择不丢 */
 function stateFilePath(): string {
   return join(app.getPath('userData'), 'plugins-state.json')
+}
+
+/** 审计日志：只记安全相关事件（见设计 §7） */
+function auditFilePath(): string {
+  return join(app.getPath('userData'), 'logs', 'plugin-audit.jsonl')
+}
+
+/** 审计是旁路：写失败不影响主流程 */
+function logAudit(entry: Parameters<typeof appendAudit>[1]): void {
+  appendAudit(auditFilePath(), entry)
+}
+
+/**
+ * 待确认安装。两阶段：`INSTALL` 预检并暂存，`INSTALL_CONFIRM` 才落盘。
+ *
+ * 只存在内存：应用退出后暂存目录由 `cleanupStaleStaging` 在下次启动清理。
+ */
+const pendingInstalls = new Map<string, PreparedInstall>()
+
+/** 内置插件 id 集合：用户不能用同名包顶掉随安装包分发的实现 */
+function builtinIds(): Set<string> {
+  return new Set(
+    [...pluginIndex.values()]
+      .filter((plugin) => plugin.tier === 'builtin')
+      .map((plugin) => plugin.manifest.id)
+  )
 }
 
 function discoveryDeps(): Parameters<typeof discoverPlugins>[0] {
@@ -124,7 +161,20 @@ function toScanResult(outcome: ScanOutcome): PluginScanResult {
 
 /** 启动时用：建索引，失败不阻断启动 */
 export async function refreshPluginIndex(): Promise<DiscoveryResult | null> {
+  // 确认前崩溃会留下 `.staging-*`：启动时清理超过 24 小时的
+  cleanupStaleStaging(userPluginDir(), 24 * 60 * 60 * 1000)
   const outcome = await scanPlugins()
+  if (outcome) {
+    // 清单/发现错误只在这里记一次（scanPlugins 每次列表刷新都会重扫，不能每次都写）
+    for (const error of outcome.result.errors) {
+      logAudit({
+        pluginId: error.dir,
+        action: 'load-error',
+        result: error.code,
+        detail: error.message
+      })
+    }
+  }
   return outcome?.result ?? null
 }
 
@@ -259,6 +309,263 @@ export function registerPluginHandlers(): void {
         PLUGIN_ASSET_SECRET
       )
       return { success: true, data: { url: buildAssetUrl(token, path.basename(target)) } }
+    }
+  )
+
+  /* ------------------------- 安装 / 卸载（批次 A） ------------------------- */
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.INSTALL,
+    async (): Promise<{
+      success: boolean
+      data?: {
+        canceled: boolean
+        pendingId?: string
+        manifest?: PreparedInstall['manifest']
+        formats?: string[]
+        existing?: { version: string }
+      }
+      error?: string
+    }> => {
+      const picked = await dialog.showOpenDialog({
+        title: '选择插件包',
+        properties: ['openFile'],
+        filters: [{ name: '插件包', extensions: ['zip'] }]
+      })
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { success: true, data: { canceled: true } }
+      }
+      const zipPath = picked.filePaths[0] as string
+      const prepared = prepareInstall({
+        zipPath,
+        pluginsRoot: userPluginDir(),
+        builtinIds: builtinIds(),
+        inkaseVersion: app.getVersion()
+      })
+      if (!prepared.ok) {
+        logAudit({
+          pluginId: path.basename(zipPath),
+          action: 'install',
+          result: prepared.code,
+          detail: prepared.message
+        })
+        return { success: false, error: `${prepared.code}：${prepared.message}` }
+      }
+      pendingInstalls.set(prepared.data.pendingId, prepared.data)
+      logAudit({
+        pluginId: prepared.data.manifest.id,
+        action: 'install',
+        result: 'prepared',
+        detail: prepared.data.existingVersion
+          ? `覆盖 ${prepared.data.existingVersion}`
+          : undefined
+      })
+      return {
+        success: true,
+        data: {
+          canceled: false,
+          pendingId: prepared.data.pendingId,
+          manifest: prepared.data.manifest,
+          formats: prepared.data.formats,
+          ...(prepared.data.existingVersion
+            ? { existing: { version: prepared.data.existingVersion } }
+            : {})
+        }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.INSTALL_CONFIRM,
+    async (
+      _event,
+      payload: { pendingId?: unknown }
+    ): Promise<{ success: boolean; data?: PluginScanResult; error?: string }> => {
+      const pendingId = typeof payload?.pendingId === 'string' ? payload.pendingId : ''
+      const prepared = pendingInstalls.get(pendingId)
+      if (!prepared) return { success: false, error: '安装请求已过期，请重新选择插件包' }
+      const id = prepared.manifest.id
+      try {
+        commitInstall(userPluginDir(), id, prepared.stagingDir)
+      } catch (error) {
+        logAudit({
+          pluginId: id,
+          action: 'install',
+          result: 'E_COMMIT',
+          detail: error instanceof Error ? error.message : String(error)
+        })
+        return { success: false, error: '安装失败：无法写入插件目录（可能被占用）' }
+      }
+      pendingInstalls.delete(pendingId)
+      // 升级清空旧授权（能力可能变了），保留启用状态
+      const state = readPluginState(stateFilePath())
+      if (state.plugins[id]) {
+        state.plugins[id].grants = {}
+        writePluginState(stateFilePath(), state)
+      }
+      logAudit({ pluginId: id, action: 'install', result: 'ok' })
+      const outcome = await scanPlugins()
+      if (!outcome) return { success: false, error: '插件目录扫描失败' }
+      return { success: true, data: toScanResult(outcome) }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.INSTALL_CANCEL,
+    async (_event, payload: { pendingId?: unknown }): Promise<{ success: boolean }> => {
+      const pendingId = typeof payload?.pendingId === 'string' ? payload.pendingId : ''
+      const prepared = pendingInstalls.get(pendingId)
+      if (prepared) {
+        discardInstall(prepared.stagingDir)
+        pendingInstalls.delete(pendingId)
+      }
+      return { success: true }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.UNINSTALL,
+    async (
+      _event,
+      payload: { id?: unknown }
+    ): Promise<{ success: boolean; data?: PluginScanResult; error?: string }> => {
+      if (typeof payload?.id !== 'string') return { success: false, error: '参数无效' }
+      const id = payload.id
+      const plugin = pluginIndex.get(id)
+      if (!plugin) return { success: false, error: '插件不存在' }
+      if (plugin.tier === 'builtin') {
+        return { success: false, error: '内置插件不能卸载' }
+      }
+      // 目录归属校验：id 来自渲染层，不能让它把 rmSync 指到用户插件目录之外
+      if (!isPathWithinRoot(userPluginDir(), plugin.dir)) {
+        logAudit({ pluginId: id, action: 'deny', result: 'E_BAD_TARGET', detail: plugin.dir })
+        return { success: false, error: '插件目录不在用户插件目录内，拒绝卸载' }
+      }
+      try {
+        fs.rmSync(plugin.dir, { recursive: true, force: true })
+      } catch (error) {
+        logAudit({
+          pluginId: id,
+          action: 'uninstall',
+          result: 'E_REMOVE',
+          detail: error instanceof Error ? error.message : String(error)
+        })
+        return { success: false, error: '卸载失败：插件目录可能被占用' }
+      }
+      const state = readPluginState(stateFilePath())
+      delete state.plugins[id]
+      writePluginState(stateFilePath(), state)
+      pluginIndex.delete(id)
+      logAudit({ pluginId: id, action: 'uninstall', result: 'ok' })
+      const outcome = await scanPlugins()
+      if (!outcome) return { success: false, error: '插件目录扫描失败' }
+      return { success: true, data: toScanResult(outcome) }
+    }
+  )
+
+  /* ------------------------- 授权（批次 B） ------------------------- */
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.GRANT_SET,
+    async (
+      _event,
+      payload: { id?: unknown; capability?: unknown; value?: unknown }
+    ): Promise<{ success: boolean; data?: PluginScanResult; error?: string }> => {
+      if (
+        typeof payload?.id !== 'string' ||
+        typeof payload.capability !== 'string' ||
+        payload.capability === ''
+      ) {
+        return { success: false, error: '参数无效' }
+      }
+      const value = payload.value
+      if (value !== 'always' && value !== 'denied' && value !== null) {
+        return { success: false, error: '授权取值无效' }
+      }
+      const state = readPluginState(stateFilePath())
+      setGrant(state, payload.id, payload.capability, value as GrantState | null)
+      writePluginState(stateFilePath(), state)
+      logAudit({
+        pluginId: payload.id,
+        action: 'grant',
+        result: value ?? 'reset',
+        detail: payload.capability
+      })
+      const outcome = await scanPlugins()
+      if (!outcome) return { success: false, error: '插件目录扫描失败' }
+      return { success: true, data: toScanResult(outcome) }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.GRANT_RESET,
+    async (
+      _event,
+      payload: { id?: unknown }
+    ): Promise<{ success: boolean; data?: PluginScanResult; error?: string }> => {
+      if (typeof payload?.id !== 'string') return { success: false, error: '参数无效' }
+      const state = readPluginState(stateFilePath())
+      const entry = state.plugins[payload.id]
+      if (entry) {
+        entry.grants = {}
+        state.plugins[payload.id] = entry
+        writePluginState(stateFilePath(), state)
+      }
+      logAudit({ pluginId: payload.id, action: 'grant', result: 'reset' })
+      const outcome = await scanPlugins()
+      if (!outcome) return { success: false, error: '插件目录扫描失败' }
+      return { success: true, data: toScanResult(outcome) }
+    }
+  )
+
+  /* ------------------------- 审计（批次 C） ------------------------- */
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.REVEAL_AUDIT,
+    async (): Promise<{ success: boolean; error?: string }> => {
+      const file = auditFilePath()
+      const dir = path.dirname(file)
+      try {
+        fs.mkdirSync(dir, { recursive: true })
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : '无法创建日志目录' }
+      }
+      // 文件还不存在时定位目录，否则 showItemInFolder 对一个不存在的路径没反应
+      if (fs.existsSync(file)) shell.showItemInFolder(file)
+      else await shell.openPath(dir)
+      return { success: true }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PLUGIN.AUDIT,
+    async (
+      _event,
+      payload: {
+        pluginId?: unknown
+        action?: unknown
+        result?: unknown
+        tabId?: unknown
+        detail?: unknown
+      }
+    ): Promise<{ success: boolean }> => {
+      const actions = ['install', 'uninstall', 'grant', 'deny', 'asset-denied', 'load-error']
+      if (
+        typeof payload?.pluginId !== 'string' ||
+        typeof payload.action !== 'string' ||
+        !actions.includes(payload.action) ||
+        typeof payload.result !== 'string'
+      ) {
+        return { success: false }
+      }
+      appendAudit(auditFilePath(), {
+        pluginId: payload.pluginId.slice(0, 200),
+        action: payload.action as Parameters<typeof appendAudit>[1]['action'],
+        result: payload.result.slice(0, 200),
+        ...(typeof payload.tabId === 'string' ? { tabId: payload.tabId.slice(0, 200) } : {}),
+        ...(typeof payload.detail === 'string' ? { detail: payload.detail.slice(0, 500) } : {})
+      })
+      return { success: true }
     }
   )
 }

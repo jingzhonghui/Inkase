@@ -39,6 +39,7 @@ function setup(capabilities: string[], system?: Partial<PluginSystemApi>) {
     pluginId: 'inkase.mindmap',
     tabId: 't1',
     capabilities: new Set(capabilities),
+    tier: 'builtin',
     broker: createDocumentBroker({ applyContent: vi.fn() } as never),
     signAsset: vi.fn(),
     system: { writeClipboardText, openExternal, pickFile, ...system }
@@ -188,6 +189,7 @@ describe('dialog.pickFile', () => {
       pluginId: 'inkase.mindmap',
       tabId: 't1',
       capabilities: new Set(['fs:user-pick']),
+      tier: 'builtin',
       broker: createDocumentBroker({ applyContent: vi.fn() } as never),
       signAsset: vi.fn()
     })

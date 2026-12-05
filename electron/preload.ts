@@ -25,6 +25,7 @@ import type {
 import type { XmindImportWarnings } from '../shared/mindmap/xmind'
 import type { FileLinkRecord, GraphPayload } from '../shared/graph/types'
 import type { PluginScanResult } from './plugins/handlers'
+import type { PluginManifest } from '../shared/plugins/manifest'
 
 export type { UpdateInfoPayload, UpdateProgressPayload }
 
@@ -538,6 +539,50 @@ export interface ElectronAPI {
     error?: string
   }>
 
+  /* -------- 插件生态：安装 / 卸载 / 授权 / 审计 -------- */
+  /** 打开文件框 → 预检并暂存；返回待确认信息 */
+  installPlugin: () => Promise<{
+    success: boolean
+    data?: {
+      canceled: boolean
+      pendingId?: string
+      manifest?: PluginManifest
+      formats?: string[]
+      existing?: { version: string }
+    }
+    error?: string
+  }>
+  /** 确认安装（渲染层已过标签门禁） */
+  confirmPluginInstall: (
+    pendingId: string
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 取消安装，丢弃暂存 */
+  cancelPluginInstall: (pendingId: string) => Promise<{ success: boolean }>
+  /** 卸载未审核插件 */
+  uninstallPlugin: (
+    id: string
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 设置/清除单个能力授权 */
+  setPluginGrant: (
+    id: string,
+    capability: string,
+    value: 'always' | 'denied' | null
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 清空该插件全部授权 */
+  resetPluginGrants: (
+    id: string
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 在文件管理器中定位审计日志 */
+  revealPluginAudit: () => Promise<{ success: boolean; error?: string }>
+  /** 上报一条审计事件 */
+  auditPlugin: (entry: {
+    pluginId: string
+    action: 'install' | 'uninstall' | 'grant' | 'deny' | 'asset-denied' | 'load-error'
+    result: string
+    tabId?: string
+    detail?: string
+  }) => Promise<{ success: boolean }>
+
   // 自动更新
   checkForUpdates: () => Promise<{ success: boolean; error?: string }>
   downloadUpdate: () => Promise<{ success: boolean; error?: string }>
@@ -817,6 +862,19 @@ const api: ElectronAPI = {
   pluginOpenExternal: (url) =>
     ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.OPEN_EXTERNAL, url),
   pluginPickFile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.PICK_FILE, input),
+
+  // 插件生态：安装 / 卸载 / 授权 / 审计
+  installPlugin: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.INSTALL),
+  confirmPluginInstall: (pendingId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.INSTALL_CONFIRM, { pendingId }),
+  cancelPluginInstall: (pendingId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.INSTALL_CANCEL, { pendingId }),
+  uninstallPlugin: (id) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.UNINSTALL, { id }),
+  setPluginGrant: (id, capability, value) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.GRANT_SET, { id, capability, value }),
+  resetPluginGrants: (id) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.GRANT_RESET, { id }),
+  revealPluginAudit: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.REVEAL_AUDIT),
+  auditPlugin: (entry) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.AUDIT, entry),
 
   // 自动更新
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CHECK),

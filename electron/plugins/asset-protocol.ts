@@ -260,6 +260,8 @@ export interface AssetProtocolDeps {
   realpath: (p: string) => string
   /** 根内包含判断（复用 workspace-authorization 的语义） */
   isWithinRoot: (root: string, target: string) => boolean
+  /** 403 时上报（主进程写审计）；写失败不影响响应 */
+  onDenied?: (detail: string) => void
 }
 
 function forbidden(): Response {
@@ -267,9 +269,19 @@ function forbidden(): Response {
 }
 
 export function registerAssetProtocol(deps: AssetProtocolDeps): void {
+  // 任何 403 都上报一次（审计），但仍按原样返回 Forbidden
+  const denied = (request: Request): Response => {
+    try {
+      deps.onDenied?.(request.url)
+    } catch {
+      // 审计是旁路
+    }
+    return forbidden()
+  }
+
   protocol.handle(ASSET_SCHEME, (request) => {
     const prefix = `${ASSET_SCHEME}://${ASSET_HOST}/`
-    if (!request.url.startsWith(prefix)) return forbidden()
+    if (!request.url.startsWith(prefix)) return denied(request)
 
     const rest = request.url.slice(prefix.length).split('#')[0]!.split('?')[0]!
     const slashAt = rest.indexOf('/')
@@ -277,19 +289,19 @@ export function registerAssetProtocol(deps: AssetProtocolDeps): void {
     const rawPath = slashAt < 0 ? '' : rest.slice(slashAt + 1)
 
     const payload = verifyAssetToken(token, deps.secret)
-    if (!payload) return forbidden()
+    if (!payload) return denied(request)
 
     const segments: string[] = []
     for (const raw of rawPath.split('/')) {
       try {
         segments.push(decodeURIComponent(raw))
       } catch {
-        return forbidden()
+        return denied(request)
       }
     }
 
     const target = resolveAssetPath(payload, segments)
-    if (!target) return forbidden()
+    if (!target) return denied(request)
 
     let real: string
     let root: string
@@ -297,10 +309,10 @@ export function registerAssetProtocol(deps: AssetProtocolDeps): void {
       real = deps.realpath(target)
       root = deps.realpath(payload.root)
     } catch {
-      return forbidden()
+      return denied(request)
     }
     // realpath 之后再判一次根内：符号链接可能把合法路径指到根外
-    if (!deps.isWithinRoot(root, real)) return forbidden()
+    if (!deps.isWithinRoot(root, real)) return denied(request)
 
     let stat: fs.Stats
     try {
@@ -314,7 +326,7 @@ export function registerAssetProtocol(deps: AssetProtocolDeps): void {
     try {
       body = fs.readFileSync(real)
     } catch {
-      return forbidden()
+      return denied(request)
     }
 
     const mime = MIME_TYPES[path.extname(real).toLowerCase()] ?? 'application/octet-stream'

@@ -6,7 +6,7 @@
  * 而不是散落在 IPC handler 的箭头函数里。
  */
 import type { DiscoveredPlugin, DiscoveryError } from './discovery'
-import { isPluginEnabled, type PluginStateFile } from './state-store'
+import { isPluginEnabled, type GrantState, type PluginStateFile } from './state-store'
 
 export interface PluginListItem {
   id: string
@@ -22,6 +22,13 @@ export interface PluginListItem {
   capabilities: string[]
   dir: string
   builtin: boolean
+  /**
+   * 能力 → 授权结论（缺失表示「尚未决定」）。
+   *
+   * 渲染层据此判定 `unverified` 插件的敏感能力是否放行；内置插件不看这个字段。
+   * 可选是为了兼容只构造部分字段的测试夹具。
+   */
+  grants?: Record<string, GrantState>
 }
 
 function describe(plugin: DiscoveredPlugin): {
@@ -82,7 +89,8 @@ export function toPluginListItems(
       formats,
       capabilities: [...plugin.manifest.capabilities],
       dir: plugin.dir,
-      builtin: plugin.tier === 'builtin'
+      builtin: plugin.tier === 'builtin',
+      grants: { ...(state.plugins[plugin.manifest.id]?.grants ?? {}) }
     })
   }
 
@@ -102,7 +110,8 @@ export function toPluginListItems(
       formats: [],
       capabilities: [],
       dir: error.dir,
-      builtin: false
+      builtin: false,
+      grants: { ...(state.plugins[error.dir]?.grants ?? {}) }
     })
   }
 

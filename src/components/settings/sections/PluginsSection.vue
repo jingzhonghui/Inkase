@@ -5,32 +5,34 @@
  * 归内核而不是做成插件：它决定「谁能运行」。做成插件的话，任何插件都能通过
  * 修改自己的开关状态获得更高权限。
  *
- * 三块信息：插件列表（含错误行）、未审核提示、空列表时的编写指引。
+ * 四块能力：插件列表（含错误行）、安装/卸载、授权重置、审计日志入口。
  */
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { usePluginStore } from '../../../stores/plugins'
-import type { PluginCapability } from '../../../../shared/plugins/manifest'
+import { useFileStore } from '../../../stores/file'
+import { capabilityLabel } from '../../../plugins/grant'
+import { requestDialog } from '../../../utils/dialog'
+import { notifyError, notifySuccess, notifyWarning } from '../../../stores/notification'
+import type { PluginListItem } from '../../../../electron/plugins/items'
 
 const store = usePluginStore()
+const fileStore = useFileStore()
+const busy = ref(false)
 
-/** 能力的中文解释：用户不需要理解 `document:write` 这种字面量 */
-const CAPABILITY_LABELS: Record<PluginCapability, string> = {
-  'document:read': '读取当前文档',
-  'document:write': '修改当前文档',
-  'asset:read': '读取文档内附件',
-  'asset:write': '写入文档内附件',
-  'export:write': '导出文件',
-  state: '保存阅读位置等私有状态',
-  'ui:menu': '显示右键菜单',
-  'ui:status': '更新状态栏指标',
-  'ui:outline': '显示侧栏大纲（目录）',
-  'clipboard:write': '写入剪贴板',
-  'network:external': '用浏览器打开链接',
-  'fs:user-pick': '弹出文件选择框'
+/** 插件 `formats`（`*.pdf`）是否匹配这个文件名 */
+function matchesFormats(fileName: string, formats: string[]): boolean {
+  const lower = fileName.toLowerCase()
+  return formats.some((pattern) => {
+    const match = /^\*(\.[^*/\\{}[\]]+)$/.exec(pattern)
+    return match ? lower.endsWith(match[1]!.toLowerCase()) : false
+  })
 }
 
-function capabilityLabel(capability: string): string {
-  return CAPABILITY_LABELS[capability as PluginCapability] ?? capability
+/** 正在被这个插件渲染的标签 */
+function tabsUsing(formats: string[]): typeof fileStore.tabs {
+  return fileStore.tabs.filter(
+    (tab) => tab.fileInfo && matchesFormats(tab.fileInfo.name, formats)
+  )
 }
 
 const hasUnverified = computed(() =>
@@ -38,6 +40,101 @@ const hasUnverified = computed(() =>
 )
 
 const isEmpty = computed(() => store.items.length === 0 && !store.loading)
+
+/** 安装：预检 → 标签门禁 → 确认框 → 落盘 */
+async function installPlugin(): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const preview = await store.install()
+    if (!preview) {
+      if (store.error) notifyError('安装失败', store.error)
+      return
+    }
+    if (tabsUsing(preview.formats).length > 0) {
+      notifyWarning('请先关闭正在使用该插件的标签，再安装/升级')
+      await store.cancelInstall(preview.pendingId)
+      return
+    }
+    const caps = preview.manifest.capabilities.map(capabilityLabel).join('、') || '无'
+    const override = preview.existing ? `（覆盖 v${preview.existing.version}）` : ''
+    const choice = await requestDialog({
+      title: '安装插件',
+      message: `安装「${preview.manifest.name}」v${preview.manifest.version}${override}？`,
+      detail:
+        `发布者：${preview.manifest.publisher}\n` +
+        `将接管的后缀：${preview.formats.join('、') || '无'}\n` +
+        `可访问：${caps}\n\n` +
+        '本地插件未经过审核，请确认来源可信。',
+      buttons: [
+        { label: '取消', value: 1 },
+        { label: '安装', value: 0, primary: true }
+      ]
+    })
+    if (choice !== 0) {
+      await store.cancelInstall(preview.pendingId)
+      return
+    }
+    const ok = await store.confirmInstall(preview.pendingId)
+    if (ok) notifySuccess(`已安装 ${preview.manifest.name}`)
+    else notifyError('安装失败', store.error)
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 卸载：先关独占标签（脏标签取消即中止），再确认、删除 */
+async function uninstallPlugin(item: PluginListItem): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  try {
+    for (const tab of tabsUsing(item.formats)) {
+      const closed = await fileStore.closeTab(tab.id)
+      if (!closed) {
+        notifyWarning('已取消卸载')
+        return
+      }
+    }
+    const choice = await requestDialog({
+      title: '卸载插件',
+      message: `卸载「${item.name}」v${item.version}？`,
+      detail: '插件目录与它的授权记录会被删除，此操作不可撤销。',
+      buttons: [
+        { label: '取消', value: 1 },
+        { label: '卸载', value: 0, primary: true }
+      ]
+    })
+    if (choice !== 0) return
+    const ok = await store.uninstall(item.id)
+    if (ok) notifySuccess(`已卸载 ${item.name}`)
+    else notifyError('卸载失败', store.error)
+  } finally {
+    busy.value = false
+  }
+}
+
+function hasGrants(item: PluginListItem): boolean {
+  return Object.keys(item.grants ?? {}).length > 0
+}
+
+async function resetGrants(item: PluginListItem): Promise<void> {
+  const choice = await requestDialog({
+    title: '重置授权',
+    message: `清空「${item.name}」的授权记录？`,
+    detail: '下次调用敏感能力会重新询问。',
+    buttons: [
+      { label: '取消', value: 1 },
+      { label: '重置', value: 0, primary: true }
+    ]
+  })
+  if (choice !== 0) return
+  const ok = await store.resetGrants(item.id)
+  if (ok) notifySuccess('已重置授权')
+}
+
+async function openAudit(): Promise<void> {
+  await store.revealAudit()
+}
 
 onMounted(() => {
   if (store.items.length === 0) void store.load()
@@ -47,9 +144,28 @@ onMounted(() => {
 <template>
   <section class="plugins-section">
     <header class="plugins-section__head">
-      <h3>插件</h3>
+      <div class="plugins-section__head-row">
+        <h3>插件</h3>
+        <div class="plugins-section__head-actions">
+          <button
+            type="button"
+            class="plugins-section__btn"
+            :disabled="busy"
+            @click="installPlugin"
+          >
+            安装插件
+          </button>
+          <button
+            type="button"
+            class="plugins-section__btn"
+            @click="openAudit"
+          >
+            打开日志
+          </button>
+        </div>
+      </div>
       <p class="plugins-section__desc">
-        内置插件随应用分发；本地插件放进用户插件目录后即可出现在这里。
+        内置插件随应用分发；本地插件以 .zip 包安装，或放进用户插件目录后出现在这里。
       </p>
     </header>
 
@@ -124,6 +240,25 @@ onMounted(() => {
 
         <div class="plugin-row__actions">
           <button
+            v-if="hasGrants(item)"
+            type="button"
+            class="plugin-row__reveal"
+            title="清空该插件的授权记录"
+            @click="resetGrants(item)"
+          >
+            重置授权
+          </button>
+          <button
+            v-if="!item.builtin"
+            type="button"
+            class="plugin-row__reveal plugin-row__danger"
+            title="卸载插件"
+            :disabled="busy"
+            @click="uninstallPlugin(item)"
+          >
+            卸载
+          </button>
+          <button
             v-if="!item.builtin"
             type="button"
             class="plugin-row__reveal"
@@ -165,6 +300,33 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.plugins-section__head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plugins-section__head-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.plugins-section__btn {
+  padding: 4px 10px;
+  border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.plugins-section__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .plugins-section__head h3 {
@@ -294,6 +456,16 @@ onMounted(() => {
   background: transparent;
   font-size: 12px;
   cursor: pointer;
+}
+
+.plugin-row__danger {
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #dc2626;
+}
+
+.plugin-row__danger:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .plugin-row__switch {

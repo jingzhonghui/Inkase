@@ -75,6 +75,13 @@ export interface CreateChannelOptions {
   timeoutMs?: number
   /** 发送实现；单测注入假实现，生产默认打到 iframe.contentWindow */
   post: (frame: RpcFrame) => void
+  /**
+   * 拒绝上报（审计钩子）。
+   *
+   * 两处会触发：能力未声明 / 未知方法。宿主侧转发给 `PLUGIN.AUDIT`；
+   * 钩子抛错不影响拒绝本身。
+   */
+  onDenied?: (method: string, error: { code: string; message: string }) => void
 }
 
 export interface PluginChannel {
@@ -115,6 +122,14 @@ export function createPluginChannel(opts: CreateChannelOptions): PluginChannel {
   }
   const send = post
 
+  function notifyDenied(method: string, error: { code: string; message: string }): void {
+    try {
+      opts.onDenied?.(method, error)
+    } catch {
+      // 审计是旁路
+    }
+  }
+
   function sendRequest(
     method: string,
     params: unknown,
@@ -123,13 +138,18 @@ export function createPluginChannel(opts: CreateChannelOptions): PluginChannel {
   ): Promise<unknown> {
     if (capabilityChecked) {
       if (!(method in METHOD_CAPABILITIES)) {
-        return Promise.reject(channelError('E_PERMISSION', `未知方法：${method}`))
+        const error = channelError('E_PERMISSION', `未知方法：${method}`)
+        notifyDenied(method, error)
+        return Promise.reject(error)
       }
       const required = METHOD_CAPABILITIES[method]
       if (required !== null && !opts.capabilities.has(required)) {
-        return Promise.reject(
-          channelError('E_PERMISSION', `插件未声明能力 ${required}（方法 ${method}）`)
+        const error = channelError(
+          'E_PERMISSION',
+          `插件未声明能力 ${required}（方法 ${method}）`
         )
+        notifyDenied(method, error)
+        return Promise.reject(error)
       }
     }
     if (disposed) {
@@ -160,12 +180,9 @@ export function createPluginChannel(opts: CreateChannelOptions): PluginChannel {
   function handleRequest(frame: RequestFrame): void {
     const handler = requestHandlers.get(frame.method)
     if (!handler) {
-      send({
-        kind: 'response',
-        id: frame.id,
-        ok: false,
-        error: channelError('E_NOT_IMPLEMENTED', `未实现：${frame.method}`)
-      })
+      const error = channelError('E_NOT_IMPLEMENTED', `未实现：${frame.method}`)
+      notifyDenied(frame.method, error)
+      send({ kind: 'response', id: frame.id, ok: false, error })
       return
     }
     // 用 Promise.resolve 包一层：handler 同步抛错也要变成响应帧，而不是打断消息循环

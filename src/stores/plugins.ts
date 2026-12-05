@@ -10,35 +10,51 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { PluginListItem } from '../../electron/plugins/items'
+import type { PluginManifest } from '../../shared/plugins/manifest'
 
 export const usePluginStore = defineStore('plugins', () => {
   const items = ref<PluginListItem[]>([])
   const loading = ref(false)
   const error = ref('')
 
-  /** 应用一次扫描结果；渲染层的编辑器注册表也要跟着换 */
-  async function applyScanResult(
+  /** 安装预检结果（渲染层在弹确认框前用它做标签门禁与信息展示） */
+  interface InstallPreview {
+    pendingId: string
+    manifest: PluginManifest
+    formats: string[]
+    existing?: { version: string }
+  }
+
+  async function refreshFrom(
     load: () => Promise<{ success: boolean; data?: { items: PluginListItem[]; plugins: unknown[] }; error?: string }>
-  ): Promise<void> {
+  ): Promise<boolean> {
     loading.value = true
     error.value = ''
     try {
       const result = await load()
       if (!result.success || !result.data) {
-        error.value = result.error ?? '插件列表加载失败'
-        return
+        error.value = result.error ?? '插件操作失败'
+        return false
       }
       items.value = result.data.items
-      // 延迟 import：registry 持有编辑器组件，没必要在设置页之外提前加载
       const { applyDiscoveredPlugins } = await import('../plugins/registry')
       applyDiscoveredPlugins(
         result.data.plugins as Parameters<typeof applyDiscoveredPlugins>[0]
       )
+      return true
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
+      return false
     } finally {
       loading.value = false
     }
+  }
+
+  /** 应用一次扫描结果；渲染层的编辑器注册表也要跟着换 */
+  async function applyScanResult(
+    load: () => Promise<{ success: boolean; data?: { items: PluginListItem[]; plugins: unknown[] }; error?: string }>
+  ): Promise<void> {
+    await refreshFrom(load)
   }
 
   async function load(): Promise<void> {
@@ -84,5 +100,91 @@ export const usePluginStore = defineStore('plugins', () => {
     await window.electronAPI.revealPlugin?.(id)
   }
 
-  return { items, loading, error, load, reload, setEnabled, reveal }
+  /* ------------------------------ 安装 / 卸载 ------------------------------ */
+
+  /** 打开文件框并预检；返回 `null` 表示取消或失败 */
+  async function install(): Promise<InstallPreview | null> {
+    const api = window.electronAPI
+    if (!api?.installPlugin) return null
+    error.value = ''
+    try {
+      const result = await api.installPlugin()
+      if (!result.success || !result.data || result.data.canceled) {
+        if (!result.success) error.value = result.error ?? '安装失败'
+        return null
+      }
+      const { pendingId, manifest, formats, existing } = result.data
+      if (!pendingId || !manifest) return null
+      return { pendingId, manifest, formats: formats ?? [], ...(existing ? { existing } : {}) }
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : String(cause)
+      return null
+    }
+  }
+
+  async function confirmInstall(pendingId: string): Promise<boolean> {
+    const api = window.electronAPI
+    if (!api?.confirmPluginInstall) return false
+    return refreshFrom(() => api.confirmPluginInstall(pendingId))
+  }
+
+  async function cancelInstall(pendingId: string): Promise<void> {
+    await window.electronAPI?.cancelPluginInstall?.(pendingId)
+  }
+
+  async function uninstall(id: string): Promise<boolean> {
+    const api = window.electronAPI
+    if (!api?.uninstallPlugin) return false
+    return refreshFrom(() => api.uninstallPlugin(id))
+  }
+
+  /* ------------------------------ 授权 ------------------------------ */
+
+  async function setGrant(
+    id: string,
+    capability: string,
+    value: 'always' | 'denied' | null
+  ): Promise<boolean> {
+    const target = items.value.find((item) => item.id === id)
+    // 乐观更新：授权弹窗要立刻反映，等 IPC 往返再变会显得卡住
+    const previous = target?.grants
+    if (target) {
+      const next = { ...(target.grants ?? {}) }
+      if (value === null) delete next[capability]
+      else next[capability] = value
+      target.grants = next
+    }
+    const api = window.electronAPI
+    if (!api?.setPluginGrant) return false
+    const ok = await refreshFrom(() => api.setPluginGrant(id, capability, value))
+    if (!ok && target) target.grants = previous
+    return ok
+  }
+
+  async function resetGrants(id: string): Promise<boolean> {
+    const api = window.electronAPI
+    if (!api?.resetPluginGrants) return false
+    return refreshFrom(() => api.resetPluginGrants(id))
+  }
+
+  async function revealAudit(): Promise<void> {
+    await window.electronAPI?.revealPluginAudit?.()
+  }
+
+  return {
+    items,
+    loading,
+    error,
+    load,
+    reload,
+    setEnabled,
+    reveal,
+    install,
+    confirmInstall,
+    cancelInstall,
+    uninstall,
+    setGrant,
+    resetGrants,
+    revealAudit
+  }
 })
