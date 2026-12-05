@@ -961,19 +961,6 @@ async function runMenuAction(id: string, topicId: string): Promise<void> {
     case 'remove':
       canvas.removeTopic(topicId)
       return
-    case 'add-arrow':
-      if (!canvas.addArrowBetween()) reportError('请先选中恰好两个主题')
-      return
-    case 'add-summary': {
-      // 先分清「本来就没有子主题」和「渲染库调用失败」，否则错误提示会误导
-      const childCount = canvas.findTopic(topicId)?.nodeObj?.children?.length ?? 0
-      if (childCount === 0) {
-        reportError('这个主题没有子主题，无法添加概要')
-        return
-      }
-      if (!canvas.addSummary(topicId)) reportError('添加概要失败')
-      return
-    }
     case 'clear-rich':
       canvas.clearRichContent(topicId)
       return

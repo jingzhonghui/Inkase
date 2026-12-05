@@ -53,8 +53,6 @@ describe('buildMindMapMenu', () => {
       'add-image',
       'add-attachment',
       'add-child',
-      'add-arrow',
-      'add-summary',
       'export-png',
       'export-svg',
       'remove'
@@ -81,8 +79,6 @@ describe('buildMindMapMenu', () => {
       'add-parent',
       'move-up',
       'move-down',
-      'add-arrow',
-      'add-summary',
       'export-png',
       'export-svg',
       'remove'
@@ -140,8 +136,6 @@ describe('buildMindMapMenu', () => {
       'add-image',
       'add-attachment',
       'add-child',
-      'add-arrow',
-      'add-summary',
       'export-png',
       'export-svg',
       'remove'

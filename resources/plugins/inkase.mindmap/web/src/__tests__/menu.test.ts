@@ -84,19 +84,10 @@ describe('buildPluginMenu（插件侧右键菜单）', () => {
     expect(find(buildPluginMenu(view({ isRoot: true }), 1), 'remove')?.disabled).toBe(true)
   })
 
-  it('关系线需要恰好两个选中主题，否则置灰并给出提示', () => {
-    const one = find(buildPluginMenu(view(), 1), 'add-arrow')
-    expect(one?.disabled).toBe(true)
-    expect(one?.hint).toBe('需选中 2 个主题')
-
-    const two = find(buildPluginMenu(view(), 2), 'add-arrow')
-    expect(two?.disabled).toBeFalsy()
-    expect(two?.hint).toBeUndefined()
-  })
-
-  it('概要只在有子主题时可点', () => {
-    expect(find(buildPluginMenu(view(), 1), 'add-summary')?.disabled).toBe(true)
-    expect(find(buildPluginMenu(view({ hasChildren: true }), 1), 'add-summary')?.disabled).toBeFalsy()
+  it('菜单里不再有「添加关系线」「添加概要」项', () => {
+    const list = ids(buildPluginMenu(view({ hasChildren: true }), 2))
+    expect(list).not.toContain('add-arrow')
+    expect(list).not.toContain('add-summary')
   })
 
   it('菜单里不再有折叠/展开项（改由画布上的 +/- 按钮承担）', () => {

@@ -217,10 +217,6 @@ export interface MindMapCanvas {
   removeTopic(id: string): void
   /** 折叠 / 展开：根主题的按钮隐藏 / 恢复整张导图，普通主题只折叠自己那一支 */
   toggleCollapse(id: string): void
-  /** 在恰好两个选中主题之间加一条关系线 */
-  addArrowBetween(): boolean
-  /** 给主题加一条概要（覆盖它的全部子主题） */
-  addSummary(id: string): boolean
   /** 主题备注（落盘为 `note`） */
   getTopicNote(id: string): string
   setTopicNote(id: string, note: string): void
@@ -1175,36 +1171,6 @@ export function createMindMapCanvas(options: MindMapCanvasOptions): MindMapCanva
     options.onChange()
   }
 
-  function addArrowBetween(): boolean {
-    const selected = selectedTopics()
-    // 关系线要两个端点；多点几下不在菜单里允许（菜单已置灰，这里兜底）
-    if (selected.length !== 2) return false
-    instance.createArrow(selected[0], selected[1])
-    options.onChange()
-    return true
-  }
-
-  function addSummary(id: string): boolean {
-    const topic = topicOrNull(id)
-    if (!topic) return false
-    const children = topic.nodeObj?.children
-    if (!Array.isArray(children) || children.length === 0) return false
-    /*
-     * 渲染库的 API 是 `createSummaryFrom({ parent, start, end, label })`，
-     * **没有** `addSummary`——早先按这个名字找方法，`typeof` 一判就永远走失败分支，
-     * 菜单点了只会得到「这个主题没有子主题，无法添加概要」这句误导性提示。
-     * `start`/`end` 是子主题下标区间，与内核改造前 `createSummaryForBranch` 一致。
-     */
-    try {
-      instance.createSummaryFrom({ parent: id, start: 0, end: children.length - 1, label: '' })
-    } catch (error) {
-      console.warn('[mindmap] 添加概要失败', error)
-      return false
-    }
-    options.onChange()
-    return true
-  }
-
   function getTopicNote(id: string): string {
     return findTopic(id)?.nodeObj?.note ?? ''
   }
@@ -1369,8 +1335,6 @@ export function createMindMapCanvas(options: MindMapCanvasOptions): MindMapCanva
     moveDown,
     removeTopic,
     toggleCollapse,
-    addArrowBetween,
-    addSummary,
     getTopicNote,
     setTopicNote,
     clearRichContent,

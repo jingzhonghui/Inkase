@@ -94,17 +94,6 @@ class FakeMindElixir {
     this.moved.push({ dx, dy })
     return true
   }
-  /** 概要：渲染库真实的 API 是 `createSummaryFrom({parent,start,end,label})` */
-  summaries: Array<{ parent?: string; start?: number; end?: number; label?: string }> = []
-  createSummaryFrom(summary: {
-    parent?: string
-    start?: number
-    end?: number
-    label?: string
-  }): void {
-    this.calls.push('createSummaryFrom')
-    this.summaries.push(summary)
-  }
   /** 拖拽落点：记录「把谁拖到了谁身上」 */
   movedIn: string[] = []
   moveNodeIn(
@@ -650,56 +639,3 @@ describe('节点图片（与内核 nodeToElixir 同一套表示）', () => {
   })
 })
 
-/**
- * 添加概要。渲染库只提供 `createSummaryFrom`（没有 `addSummary`），
- * 早先按错名字找方法，永远只会报「这个主题没有子主题」。
- */
-describe('右键菜单：添加概要', () => {
-  let canvas: CanvasApi
-
-  beforeEach(async () => {
-    ;(globalThis as unknown as { MindElixir?: unknown }).MindElixir = {
-      default: FakeMindElixir,
-      SIDE: 2
-    }
-    const { createMindMapCanvas } = await import('../canvas')
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    canvas = createMindMapCanvas({
-      el: host,
-      onChange: () => {},
-      resolveAssetUrl: async () => null
-    })
-  })
-
-  afterEach(() => {
-    canvas?.destroy()
-    delete (globalThis as unknown as { MindElixir?: unknown }).MindElixir
-    document.body.innerHTML = ''
-  })
-
-  function addTopic(id: string, children: unknown[] = []): void {
-    const topic = document.createElement('me-tpc') as unknown as {
-      nodeObj: { id: string; children: unknown[] }
-    } & HTMLElement
-    topic.nodeObj = { id, children }
-    FakeMindElixir.last!.container.appendChild(topic)
-  }
-
-  it('有子主题：调用 createSummaryFrom 覆盖全部子主题', () => {
-    addTopic('a', [{ id: 'c1', children: [] }, { id: 'c2', children: [] }])
-
-    expect(canvas.addSummary('a')).toBe(true)
-
-    const instance = FakeMindElixir.last!
-    expect(instance.calls).toContain('createSummaryFrom')
-    expect(instance.summaries).toEqual([{ parent: 'a', start: 0, end: 1, label: '' }])
-  })
-
-  it('没有子主题：返回 false，不调用渲染库', () => {
-    addTopic('b', [])
-
-    expect(canvas.addSummary('b')).toBe(false)
-    expect(FakeMindElixir.last!.calls).not.toContain('createSummaryFrom')
-  })
-})

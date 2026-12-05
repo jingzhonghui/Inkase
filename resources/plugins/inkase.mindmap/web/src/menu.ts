@@ -81,7 +81,8 @@ export const SEPARATOR = 'separator'
  */
 export function buildPluginMenu(
   topic: MenuTopicView,
-  selectionCount: number,
+  // 关系线菜单已移除，保留参数位以免逐个改调用点（下划线前缀 = 有意未使用）
+  _selectionCount: number,
   colors?: MenuColorContext
 ): HostMenuItem[] {
   const activeIcons = new Set(topic.icons)
@@ -131,16 +132,6 @@ export function buildPluginMenu(
       { id: 'move-down', label: '下移' }
     )
   }
-
-  items.push(
-    { id: SEPARATOR, label: '', separator: true },
-    {
-      id: 'add-arrow',
-      label: '添加关系线',
-      ...(selectionCount === 2 ? {} : { hint: '需选中 2 个主题', disabled: true })
-    },
-    { id: 'add-summary', label: '添加概要', disabled: !topic.hasChildren }
-  )
 
   items.push(
     { id: SEPARATOR, label: '', separator: true },

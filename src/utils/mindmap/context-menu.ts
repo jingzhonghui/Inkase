@@ -49,8 +49,6 @@ export type MindMapMenuAction =
   | 'add-link'
   | 'pick-icons'
   | 'clear-rich'
-  | 'add-arrow'
-  | 'add-summary'
   | 'add-image'
   | 'remove-image'
   | 'add-attachment'
@@ -116,15 +114,13 @@ export function areAllChildrenCollapsed(topic: MindMapTopicElement | null): bool
 /**
  * 根据被右键的主题生成菜单项。
  *
- * `selectionCount` 是当前选中的主题数量：关系线需要恰好两个端点，
- * 菜单在其它情况下把该项置灰，而不是点了没反应。
+ * 关系线菜单已移除；`_selectionCount` 仅为保持调用点稳定而保留（下划线前缀 = 有意未使用）。
  */
 export function buildMindMapMenu(
   topic: MindMapTopicElement | null,
   isRoot: boolean,
-  selectionCount = 1
+  _selectionCount = 1
 ): MindMapMenuItem[] {
-  const hasChildren = (topic?.nodeObj?.children?.length ?? 0) > 0
   const hasNote = typeof topic?.nodeObj?.note === 'string' && topic.nodeObj.note.length > 0
   const hasTags = Array.isArray(topic?.nodeObj?.tags) && (topic?.nodeObj?.tags?.length ?? 0) > 0
   const hasLink =
@@ -189,26 +185,6 @@ export function buildMindMapMenu(
       { action: 'move-down', label: '下移' }
     )
   }
-
-  /*
-   * 关系线连接两个主题，所以要求恰好选中两个；
-   * 概要盖住一个主题下的全部子主题（XMind 里是对同级主题的区间，这里取最常见的「总结这一支」）。
-   */
-  items.push(
-    {
-      action: 'add-arrow',
-      label: '添加关系线',
-      hint: selectionCount === 2 ? undefined : '需选中 2 个主题',
-      dividerBefore: true,
-      disabled: selectionCount !== 2
-    },
-    {
-      action: 'add-summary',
-      label: '添加概要',
-      hint: undefined,
-      disabled: !hasChildren
-    }
-  )
 
   /*
    * 折叠 / 展开**不在右键菜单里**：它改由画布节点上的 +/- 按钮承担
