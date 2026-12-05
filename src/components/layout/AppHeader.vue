@@ -400,7 +400,6 @@ const viewMenu = computed<MenuItem[]>(() => [
     action: 'toggle-sidebar',
     checked: !fileStore.sidebarCollapsed
   },
-  { kind: 'item', label: 'AI 助手', action: 'open-ai', checked: workspaceStore.isAi },
   { kind: 'divider' },
   { kind: 'item', label: '设置', action: 'settings', shortcutId: 'app.settings' }
 ])
@@ -678,9 +677,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
     case 'toggle-sidebar':
       fileStore.toggleSidebar()
       break
-    case 'open-ai':
-      openAiPanel()
-      break
     case 'sync':
       syncStore.openPanel()
       break
@@ -825,16 +821,6 @@ function handleOpenSettingsEvent(event: Event): void {
 
 function toggleTheme(): void {
   themeStore.toggleTheme()
-}
-
-/**
- * 打开 AI 助手。
- *
- * AI 已经不是独立标签，而是工作台的一段；「打开 AI」翻译成「打开工作台并切到
- * AI 段」。菜单、工具栏、快捷键三个入口都走这里，落点只有一处。
- */
-function openAiPanel(): void {
-  workspaceStore.open('ai')
 }
 
 /**
