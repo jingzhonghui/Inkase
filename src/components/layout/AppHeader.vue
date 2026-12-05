@@ -32,6 +32,7 @@ import {
 import { dialogState, requestDialog } from '../../utils/dialog'
 import { notifyError, notifyInfo } from '../../stores/notification'
 import { isPromptOpen } from '../../utils/prompt'
+import type { SyncStatus } from '../../../shared/sync/types'
 import SyncPanel from './SyncPanel.vue'
 import SettingsDialog from '../settings/SettingsDialog.vue'
 import type { SettingsSectionId } from '../settings/types'
@@ -108,11 +109,29 @@ interface MenuItem {
   shortcutId?: CommandId
   shortcut?: string
   payload?: string
-  checked?: boolean
+  /**
+   * 右列状态文本（如同步状态）。
+   * 与快捷键同处右列，不挤占左侧标签——左侧只留图标/文字，所有菜单项才能对齐。
+   */
+  statusText?: string
   icon?: string
   disabled?: boolean
   children?: MenuItem[]
 }
+
+/** 「文件 → 同步」右列的状态短句：短一些，别把菜单撑宽 */
+const SYNC_STATUS_TEXT: Record<SyncStatus, string> = {
+  uninitialized: '未配置',
+  syncing: '同步中',
+  upToDate: '已同步',
+  pendingCommit: '待提交',
+  pendingPush: '待推送',
+  pendingPull: '待拉取',
+  conflict: '有冲突',
+  error: '出错'
+}
+
+const syncStatusText = computed(() => SYNC_STATUS_TEXT[syncStore.status] ?? '')
 
 const activeMenu = ref<string | null>(null)
 const menuPosition = ref({ left: 0, top: 0 })
@@ -252,10 +271,11 @@ const fileMenu = computed<MenuItem[]>(() => {
       kind: 'item',
       label: '同步',
       action: 'sync',
-      checked: syncStore.panelOpen,
+      statusText: syncStatusText.value,
       disabled: !fileStore.openedFolderPath
     },
     { kind: 'divider' },
+    { kind: 'item', label: '设置', action: 'settings', shortcutId: 'app.settings' },
     { kind: 'item', label: '退出', action: 'exit' }
   ]
 })
@@ -327,32 +347,6 @@ const canConvertToMindMap = computed(
   () => !isMindMapActiveTab.value && (fileStore.activeTab?.content ?? '').trim().length > 0
 )
 
-const viewMenu = computed<MenuItem[]>(() => [
-  {
-    kind: 'submenu',
-    label: '主题',
-    children: [
-      { kind: 'item', label: '浅色', action: 'theme-light', checked: themeStore.theme === 'light' },
-      { kind: 'item', label: '深色', action: 'theme-dark', checked: themeStore.theme === 'dark' },
-      {
-        kind: 'item',
-        label: '跟随系统',
-        action: 'theme-system',
-        checked: themeStore.theme === 'system'
-      }
-    ]
-  },
-  { kind: 'divider' },
-  {
-    kind: 'item',
-    label: '显示侧边栏',
-    action: 'toggle-sidebar',
-    checked: !fileStore.sidebarCollapsed
-  },
-  { kind: 'divider' },
-  { kind: 'item', label: '设置', action: 'settings', shortcutId: 'app.settings' }
-])
-
 const helpMenu = computed<MenuItem[]>(() => {
   const status = updateStore.status
   const percent = Math.min(100, Math.max(0, updateStore.progress?.percent ?? 0))
@@ -373,14 +367,12 @@ const helpMenu = computed<MenuItem[]>(() => {
 const MENU_DEFS = [
   { name: 'file', label: '文件' },
   { name: 'edit', label: '编辑' },
-  { name: 'view', label: '视图' },
   { name: 'help', label: '帮助' }
 ]
 
 const menus = computed<Record<string, MenuItem[]>>(() => ({
   file: fileMenu.value,
   edit: editMenu.value,
-  view: viewMenu.value,
   help: helpMenu.value
 }))
 
@@ -529,10 +521,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
     window.dispatchEvent(new CustomEvent(`editor:${item.action}`))
     return
   }
-  if (item.action.startsWith('theme-')) {
-    themeStore.setTheme(item.action.replace('theme-', '') as 'light' | 'dark' | 'system')
-    return
-  }
   switch (item.action) {
     case 'new':
       await newFile()
@@ -618,9 +606,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
       break
     case 'exit':
       window.electronAPI?.windowClose()
-      break
-    case 'toggle-sidebar':
-      fileStore.toggleSidebar()
       break
     case 'sync':
       syncStore.openPanel()
@@ -1280,17 +1265,15 @@ onUnmounted(() => {
                           :size="14"
                         />
                       </span>
-                      <span
-                        v-if="sub.checked !== undefined"
-                        class="menu-check"
-                      >{{
-                        sub.checked ? '✓' : ''
-                      }}</span>
                       {{ sub.label }}
                     </span>
                     <!-- 二级菜单里的条目同样要显示快捷键，否则挪进子菜单的 Ctrl+N 会「消失」。
                          这里必须和顶层一样走 menuShortcut（= 注册表 + 用户覆盖值），
                          不能读 sub.shortcut 字面量——那种写法在改键后就不跟手了 -->
+                    <span
+                      v-if="sub.statusText"
+                      class="menu-status"
+                    >{{ sub.statusText }}</span>
                     <span
                       v-if="menuShortcut(sub)"
                       class="shortcut"
@@ -1318,14 +1301,12 @@ onUnmounted(() => {
             @click="runMenuItem(item)"
           >
             <span class="menu-entry-label">
-              <span
-                v-if="item.checked !== undefined"
-                class="menu-check"
-              >{{
-                item.checked ? '✓' : ''
-              }}</span>
               {{ item.label }}
             </span>
+            <span
+              v-if="item.statusText"
+              class="menu-status"
+            >{{ item.statusText }}</span>
             <span
               v-if="menuShortcut(item)"
               class="shortcut"
@@ -1768,6 +1749,12 @@ onUnmounted(() => {
   font-family: var(--font-mono);
 }
 
+/* 右列状态（如同步状态）：与快捷键同处右侧，左侧标签因此保持同一起始位置 */
+.menu-entry .menu-status {
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--color-text-tertiary);
+}
+
 .menu-entry .sub-indicator {
   font-size: calc(var(--ui-font-size) - 3px);
   color: var(--color-text-tertiary);
@@ -1802,13 +1789,6 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.menu-check {
-  width: 18px;
-  color: var(--color-primary);
-  font-weight: 600;
-  text-align: left;
-}
-
 .menu-icon {
   display: inline-flex;
   align-items: center;
@@ -1829,8 +1809,8 @@ onUnmounted(() => {
   opacity: 0.7;
 }
 
-.menu-entry.disabled .menu-check,
-.menu-entry.disabled .shortcut {
+.menu-entry.disabled .shortcut,
+.menu-entry.disabled .menu-status {
   color: inherit;
 }
 

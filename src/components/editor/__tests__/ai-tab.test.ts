@@ -207,13 +207,13 @@ describe('工作台视图', () => {
 })
 
 describe('AI 入口', () => {
-  it('视图菜单不再提供 AI 助手入口——AI 常驻工作台，入口只剩工作台分段', async () => {
+  it('菜单栏不再提供 AI 助手入口——AI 常驻工作台，入口只剩工作台分段', async () => {
     setActivePinia(createPinia())
     const wrapper = mount(AppHeader, {
       global: { stubs: { teleport: true } }
     })
 
-    await wrapper.findAll('.menu-item').find((item) => item.text() === '视图')!.trigger('click')
+    await wrapper.findAll('.menu-item').find((item) => item.text() === '文件')!.trigger('click')
     const entries = wrapper.findAll('.menu-entry').map((item) => item.text())
 
     expect(entries.some((text) => text.includes('AI 助手'))).toBe(false)
