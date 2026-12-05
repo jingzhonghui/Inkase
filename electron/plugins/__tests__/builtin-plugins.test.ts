@@ -142,6 +142,15 @@ describe('内置 drawio 插件', () => {
     expect(html).not.toContain('__inkase-bridge__')
   })
 
+  it('加载遮罩必须能被 hidden 关掉（否则画布被白底永久盖住 = 白屏）', () => {
+    const html = drawioRead('index.html')
+    const js = drawioRead('src/main.js')
+    // 遮罩用 hidden 属性控制显示；但 #status 的 display:flex 优先级更高，
+    // 必须有一条 #status[hidden]{display:none} 让属性真正生效。
+    expect(html).toContain('#status[hidden]')
+    expect(js).toContain('statusEl.hidden')
+  })
+
   it('桥接把 autosave 翻成 document.write，并提供冲刷/状态/导出', () => {
     const js = drawioRead('src/main.js')
     expect(js).toContain('inkase-plugin://inkase.drawio/webapp/index.html')

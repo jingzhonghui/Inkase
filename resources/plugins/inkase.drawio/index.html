@@ -73,6 +73,14 @@
         background: var(--plugin-bg, #fff);
         pointer-events: none;
       }
+      /*
+       * `hidden` 属性默认靠 UA 的 `[hidden]{display:none}` 生效，但上面 `#status`
+       * 的 `display:flex`（ID 选择器）优先级更高，会把它盖掉——于是 setStatus('')
+       * 之后遮罩仍然以不透明白底盖在画布上，表现为整片白屏。必须显式补一条。
+       */
+      #status[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
