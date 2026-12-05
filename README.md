@@ -21,7 +21,7 @@
 - ⌨️ 快捷键可配置：设置面板里录制新键位、检测冲突、一键恢复默认，菜单文案同步更新
 - 🔀 Git / WebDAV 同步：Git 仓库或 WebDAV 网盘任选其一，一键拉取 / 推送，冲突可视化处理
 - 💾 崩溃恢复：未保存内容实时快照，异常退出后自动恢复；外部修改自动监听刷新
-- 🧰 日常小工具：最近文件、文档格式化（`Shift+Alt+F`，代码 / JSON / 纯文本）、应用内检查更新、内置 PDF 使用教程
+- 🧰 日常小工具：最近文件、文档格式化（`Shift+Alt+F`，代码 / JSON / 纯文本）、应用内检查更新
 - 🌓 浅色 / 深色 / 跟随系统主题；编辑区字号、正文字体、代码字体、行高与主界面字号均可调，编辑器内 `Ctrl+滚轮` 缩放
 - 💻 跨平台：Windows（NSIS / zip）与 Linux（AppImage / deb）；macOS 的 dmg 打包配置已就绪，暂未纳入发布流水线
 
@@ -179,7 +179,7 @@ inkase/
 │   ├── updater.ts       # 应用内更新
 │   ├── window-state.ts  # 窗口尺寸/位置记忆
 │   ├── instance-broker.ts # 单实例与文件关联拉起
-│   └── user-guide.ts / launch-target.ts # 内置教程、命令行目标解析
+│   └── launch-target.ts # 命令行目标解析
 ├── src/                 # Vue 3 渲染进程
 │   ├── components/      # 组件（编辑器/布局/侧栏/AI/导出/图谱/设置）
 │   ├── stores/          # Pinia 状态（file/ai/sync/appearance/theme/graph/workspace 等）

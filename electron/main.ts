@@ -22,7 +22,6 @@ import {
   writeRecoverySnapshot,
   clearRecoverySnapshot
 } from './recovery'
-import { resolveExistingUserGuidePath } from './user-guide'
 import { matchesBinding, normalizePlatform, type KeyEventLike } from '../shared/shortcuts/binding'
 import { registerAiHandlers, disposeAiServices } from './ai/ipc-handlers'
 import {
@@ -443,17 +442,6 @@ async function bootstrap(): Promise<void> {
      * 与 `normalizePlatform` 的入参同源，调用方不需要再做映射。
      */
     ipcMain.handle(IPC_CHANNELS.APP.GET_PLATFORM, () => process.platform)
-    ipcMain.handle(IPC_CHANNELS.APP.GET_USER_GUIDE_PATH, () => {
-      const guidePath = resolveExistingUserGuidePath({
-        isPackaged: app.isPackaged,
-        appPath: app.getAppPath(),
-        resourcesPath: process.resourcesPath,
-        existsSync: fs.existsSync
-      })
-      return guidePath
-        ? { success: true, data: guidePath }
-        : { success: false, error: '内置使用教程不存在，请重新安装 Inkase。' }
-    })
     ipcMain.handle(IPC_CHANNELS.APP.RECOVERY_STATUS, () => ({
       success: true,
       data: { available: hadAbnormalExit() }

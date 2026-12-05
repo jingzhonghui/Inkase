@@ -358,7 +358,6 @@ const helpMenu = computed<MenuItem[]>(() => {
         : '检查更新'
   return [
     { kind: 'item', label: checkLabel, action: 'check-updates' },
-    { kind: 'item', label: '使用文档', action: 'docs' },
     { kind: 'divider' },
     { kind: 'item', label: '关于 Inkase', action: 'about' }
   ]
@@ -628,25 +627,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
           notifyError('检查更新失败', updateStore.errorMessage || undefined)
         }
         // available 时由 UpdateDialog 自动弹出
-      }
-      break
-    case 'docs':
-      {
-        try {
-          const result = await window.electronAPI.getUserGuidePath()
-          if (!result.success || !result.data) {
-            notifyError('打开使用教程失败', result.error || '内置使用教程不存在。')
-            break
-          }
-          // 使用内置 PDF 查看器打开教程
-          const opened = await fileStore.openFile(result.data, { addToRecent: false })
-          if (!opened && fileStore.error) {
-            notifyError('打开使用教程失败', fileStore.error)
-          }
-        } catch (error) {
-          const details = error instanceof Error ? error.message : String(error)
-          notifyError('打开使用教程失败', `无法打开内置使用教程：${details}`)
-        }
       }
       break
     case 'about':

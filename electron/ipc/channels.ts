@@ -82,7 +82,6 @@ export const IPC_CHANNELS = {
     PING: 'ping',
     GET_VERSION: 'app:getVersion',
     GET_PLATFORM: 'app:getPlatform',
-    GET_USER_GUIDE_PATH: 'app:getUserGuidePath',
     CONFIRM_CLOSE: 'app:confirm-close',
     CLOSE_CONFIRMED: 'app:close-confirmed',
     /**

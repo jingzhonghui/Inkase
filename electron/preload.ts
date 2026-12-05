@@ -392,7 +392,6 @@ export interface ElectronAPI {
   ping: () => Promise<string>
   getVersion: () => Promise<string>
   getPlatform: () => Promise<string>
-  getUserGuidePath: () => Promise<{ success: boolean; data?: string; error?: string }>
 
   // 对话框
   showOpenDialog: (
@@ -746,7 +745,6 @@ const api: ElectronAPI = {
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.APP.PING),
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.APP.GET_VERSION),
   getPlatform: () => ipcRenderer.invoke(IPC_CHANNELS.APP.GET_PLATFORM),
-  getUserGuidePath: () => ipcRenderer.invoke(IPC_CHANNELS.APP.GET_USER_GUIDE_PATH),
 
   // 对话框
   showOpenDialog: (options) => ipcRenderer.invoke(IPC_CHANNELS.DIALOG.SHOW_OPEN, options),
