@@ -56,7 +56,13 @@ import { cancelDialogRequest, dialogState, resolveDialogRequest } from '../../ut
 .dialog-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  /*
+   * 必须高于设置面板（`--z-settings-overlay` = 10010）。
+   * 设置中心里的操作（安装插件等）会调用 `requestDialog`，确认框若停在 1000，
+   * 就会被设置遮罩压在下面——用户看不到、也点不到，调用方永远等不到结果。
+   * 与 `PromptDialog` / `AiModelCatalogDialog` 统一走 `--z-dialog`。
+   */
+  z-index: var(--z-dialog, 10100);
   display: flex;
   align-items: center;
   justify-content: center;
