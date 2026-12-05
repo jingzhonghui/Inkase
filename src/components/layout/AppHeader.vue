@@ -15,7 +15,7 @@ import {
   IconWorld,
   IconX
 } from '@tabler/icons-vue'
-import { useFileStore, type EditorMode } from '../../stores/file'
+import { useFileStore } from '../../stores/file'
 import { useThemeStore } from '../../stores/theme'
 import { useUpdateStore } from '../../stores/update'
 import { useWorkspaceStore } from '../../stores/workspace'
@@ -32,7 +32,6 @@ import {
 import { dialogState, requestDialog } from '../../utils/dialog'
 import { notifyError, notifyInfo } from '../../stores/notification'
 import { isPromptOpen } from '../../utils/prompt'
-import { resolveViewLabel } from '../../utils/view-label'
 import SyncPanel from './SyncPanel.vue'
 import SettingsDialog from '../settings/SettingsDialog.vue'
 import type { SettingsSectionId } from '../settings/types'
@@ -309,9 +308,6 @@ const editMenu = computed<MenuItem[]>(() => [
   }
 ])
 
-/** 当前生效的编辑模式：非 .md/.mdx 文件（如 .txt）实际按源码编辑显示 */
-const effectiveMode = computed<EditorMode>(() => fileStore.effectiveEditorMode)
-
 /** 当前标签是否为思维导图（无 Markdown 正文，部分菜单项对它不适用） */
 const isMindMapActiveTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'mindmap')
 
@@ -331,54 +327,7 @@ const canConvertToMindMap = computed(
   () => !isMindMapActiveTab.value && (fileStore.activeTab?.content ?? '').trim().length > 0
 )
 
-/** 只读标签的展示名：与状态栏共用一份判定（图片/PDF/导图/图表都不该叫「纯文本」） */
-const viewLabel = computed(() =>
-  resolveViewLabel({
-    format: fileStore.activeTab?.fileInfo?.format,
-    name: fileStore.activeTab?.fileInfo?.name
-  })
-)
-
 const viewMenu = computed<MenuItem[]>(() => [
-  {
-    kind: 'submenu',
-    label: '编辑器模式',
-    disabled: !fileStore.canSwitchEditorMode,
-    children: [
-      {
-        kind: 'item',
-        label: '即时渲染',
-        action: 'mode-ir',
-        checked: effectiveMode.value === 'ir',
-        disabled: !fileStore.canSwitchEditorMode
-      },
-      {
-        kind: 'item',
-        label: '源码编辑',
-        action: 'mode-source',
-        checked: effectiveMode.value === 'source',
-        disabled: !fileStore.canSwitchEditorMode
-      },
-      {
-        kind: 'item',
-        label: '分屏预览',
-        action: 'mode-split',
-        checked: effectiveMode.value === 'split',
-        disabled: !fileStore.canSwitchEditorMode
-      },
-      ...(effectiveMode.value === 'plain'
-        ? [
-            {
-              kind: 'item' as const,
-              label: viewLabel.value,
-              action: 'mode-plain',
-              checked: true,
-              disabled: true
-            }
-          ]
-        : [])
-    ]
-  },
   {
     kind: 'submenu',
     label: '主题',
@@ -578,10 +527,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
   closeMenu()
   if (EDIT_ACTIONS.has(item.action)) {
     window.dispatchEvent(new CustomEvent(`editor:${item.action}`))
-    return
-  }
-  if (item.action.startsWith('mode-')) {
-    fileStore.setEditorMode(item.action.replace('mode-', '') as 'ir' | 'source' | 'split')
     return
   }
   if (item.action.startsWith('theme-')) {
