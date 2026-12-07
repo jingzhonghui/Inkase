@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件开发手册 | Inkase</title>
+<meta name="description" content="Inkase 插件开发手册：用 HTML、CSS 与 JavaScript 编写自定义编辑器，通过 window.inkase 读写文档、访问包内资产、注册菜单与状态栏指标，并打包为本地 .zip 安装。">
+<meta name="keywords" content="Inkase 插件, 插件开发, plugin.json, window.inkase, 自定义编辑器, Electron 插件, 文档工作台">
+<meta name="theme-color" id="themeColor" content="#08090c">
+<link rel="canonical" href="https://jingzhonghui.github.io/Inkase/plugins/">
+<link rel="alternate" hreflang="zh-CN" href="https://jingzhonghui.github.io/Inkase/plugins/">
+<link rel="alternate" hreflang="en" href="https://jingzhonghui.github.io/Inkase/en/plugins/">
+<link rel="alternate" hreflang="x-default" href="https://jingzhonghui.github.io/Inkase/plugins/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Inkase">
+<meta property="og:title" content="插件开发手册 | Inkase">
+<meta property="og:description" content="用 HTML、CSS 与 JavaScript 把一种新格式接进 Inkase。清单、能力、window.inkase API、资产、菜单、打包与安装。">
+<meta property="og:url" content="https://jingzhonghui.github.io/Inkase/plugins/">
+<meta property="og:image" content="https://jingzhonghui.github.io/Inkase/assets/icon.png">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary">
+<link rel="icon" type="image/png" href="../assets/icon.png">
+<script>
+/* 主题必须在首次绘制前定好，否则会闪一下深色再跳浅色。默认深色。 */
+(function () {
+  var d = document.documentElement;
+  var saved = null;
+  try { saved = localStorage.getItem('inkase-theme'); } catch (e) {}
+  if (saved !== 'light' && saved !== 'dark') saved = 'dark';
+  d.setAttribute('data-theme', saved);
+})();
+</script>
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body class="docs-page">
+
+<a class="docs-skip" href="#overview">跳到正文</a>
+
+<header class="docs-header">
+  <a class="docs-brand" href="../">
+    <span class="docs-brand__mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 2.6S6.4 9.9 6.4 14a5.6 5.6 0 0 0 11.2 0C17.6 9.9 12 2.6 12 2.6Z"/></svg>
+    </span>
+    <span class="docs-brand__name">Inkase</span>
+    <span class="docs-brand__slash">/</span>
+    <span class="docs-brand__sub">插件开发</span>
+  </a>
+  <button class="docs-menu-btn" id="docsMenuBtn" type="button" aria-controls="docsSidebar" aria-expanded="false">
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+    目录
+  </button>
+  <span class="docs-header__spring"></span>
+  <nav class="docs-topnav" aria-label="站点">
+    <a class="docs-topnav__keep" href="../">官网</a>
+    <a class="docs-topnav__keep" href="https://github.com/jingzhonghui/Inkase" target="_blank" rel="noopener">GitHub</a>
+    <a href="../en/plugins/" hreflang="en" lang="en">English</a>
+    <button class="docs-theme" id="docsTheme" type="button" aria-pressed="false" aria-label="切换主题">
+      <svg class="docs-theme__sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="3.1"/><path d="M8 1.3v1.7M8 13v1.7M1.3 8h1.7M13 8h1.7M3.3 3.3l1.2 1.2M11.5 11.5l1.2 1.2M12.7 3.3l-1.2 1.2M4.5 11.5l-1.2 1.2"/></svg>
+      <svg class="docs-theme__moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M13.4 9.6A5.8 5.8 0 0 1 6.4 2.6a5.8 5.8 0 1 0 7 7Z"/></svg>
+      <span class="sr-only" id="docsThemeLabel">切换到浅色主题</span>
+    </button>
+  </nav>
+</header>
+
+<aside class="docs-sidebar" id="docsSidebar" aria-label="手册目录">
+  <nav class="docs-nav">
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">开始</span>
+      <a href="#overview">概览</a>
+      <a href="#quickstart">5 分钟跑通</a>
+      <a href="#layout">目录与打包</a>
+    </div>
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">契约</span>
+      <a href="#manifest">plugin.json</a>
+      <a href="#capabilities">能力与授权</a>
+      <a href="#lifecycle">生命周期</a>
+    </div>
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">API</span>
+      <a href="#bridge">window.inkase</a>
+      <a href="#api">宿主 API 参考</a>
+      <a href="#host-api">宿主 → 插件</a>
+      <a href="#assets">资产与文件</a>
+    </div>
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">集成</span>
+      <a href="#ui">菜单、状态栏与通知</a>
+      <a href="#security">安全与限制</a>
+      <a href="#debug">调试与错误</a>
+      <a href="#publish">发布与安装</a>
+    </div>
+  </nav>
+  <div class="docs-sidebar__note">
+    <b>Plugin API v1</b><br>
+    内置插件与第三方插件使用同一份契约。
+  </div>
+</aside>
+<button class="docs-scrim" id="docsScrim" type="button" aria-label="关闭目录" tabindex="-1"></button>
+
+<main class="docs-main" id="doc">
+  <div class="docs-content">
+
+    <div class="docs-hero">
+      <div class="docs-eyebrow">Plugin API v1</div>
+      <h1>插件开发手册</h1>
+      <p class="docs-hero__lede">
+        用 HTML、CSS 和 JavaScript 把一种新格式接进 Inkase。插件运行在独立沙箱里，
+        通过 <code>window.inkase</code> 与宿主通信：不接触绝对路径，不直接写磁盘，
+        也不能访问任意外部网络。
+      </p>
+      <div class="docs-meta">
+        <span>API v1</span>
+        <span>iframe 沙箱</span>
+        <span>本地 .zip 安装</span>
+      </div>
+    </div>
+
+    <article class="docs-prose">
+
+      <section id="overview">
+        <h2>概览：插件能做什么</h2>
+        <p>
+          插件是 Inkase 的<strong>自定义编辑器</strong>。它按文件后缀接管一种格式，比如
+          <code>.pdf</code>、<code>.drawio</code> 或 <code>.inkmind</code>，然后在独立的
+          iframe 里渲染自己的界面。随安装包分发的三个插件（<code>inkase.pdf</code>、
+          <code>inkase.drawio</code>、<code>inkase.mindmap</code>）与第三方插件走的是
+          同一套清单、通道和能力校验。
+        </p>
+
+        <div class="docs-grid">
+          <div class="docs-card">
+            <div class="docs-card__title"><span>01</span>自定义编辑器</div>
+            <p>用 <code>contributes.customEditors</code> 按后缀接管格式，状态栏的「当前视图」会显示 <code>viewLabel</code>。</p>
+          </div>
+          <div class="docs-card">
+            <div class="docs-card__title"><span>02</span>读写当前文档</div>
+            <p><code>document.read</code> 拿快照，<code>document.write</code> 写内存并置脏；落盘永远由内核的保存流程负责。</p>
+          </div>
+          <div class="docs-card">
+            <div class="docs-card__title"><span>03</span>访问包内资产</div>
+            <p>通过短期 token 读取 <code>.mdx</code> / <code>.inkmind</code> 里的图片与附件，插件拿不到工作区路径。</p>
+          </div>
+          <div class="docs-card">
+            <div class="docs-card__title"><span>04</span>接入宿主 UI</div>
+            <p>右键菜单、状态栏指标、侧栏大纲、Toast、缩放读数、导出图片，都由宿主按数据渲染。</p>
+          </div>
+        </div>
+
+        <div class="docs-callout docs-callout--warn">
+          <div class="docs-callout__icon">!</div>
+          <div>
+            <p><strong>v1 不提供：</strong>任意 HTTP 请求、任意路径读写、子进程、全局快捷键注册、远程插件市场。</p>
+            <p>插件不能访问任意外部网络；只能读取自己的同源资源（需 <code>policy.connectSelf</code>）和宿主签发的资产 URL。需要打开网页时，把 <code>http(s)</code> 链接交给系统浏览器。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quickstart">
+        <h2>5 分钟跑通</h2>
+        <p>
+          先做一个最小的可编辑插件：接管 <code>*.hello</code>，把正文加载进
+          <code>&lt;textarea&gt;</code>，输入后写回当前标签。
+        </p>
+
+        <h3>1. 建目录</h3>
+        <div class="docs-file-tree"><b>hello/</b>
+├── plugin.json
+├── index.html
+└── main.js</div>
+        <p>
+          目录名必须与清单里的 <code>id</code> 完全一致。下面这个例子的目录叫
+          <code>hello</code>，所以 <code>id</code> 也是 <code>hello</code>。
+        </p>
+
+        <h3>2. 写 plugin.json</h3>
+        <pre><code>{
+  "id": "hello",
+  "name": "Hello 编辑器",
+  "version": "0.1.0",
+  "publisher": "your-name",
+  "description": "一个最小可编辑插件",
+  "engines": { "inkase": "&gt;=0.4.0" },
+  "main": "index.html",
+  "activationEvents": ["onDocument:*.hello"],
+  "capabilities": ["document:read", "document:write", "ui:status"],
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "hello.editor",
+        "viewLabel": "Hello",
+        "selector": [{ "filenamePattern": "*.hello" }],
+        "priority": "default"
+      }
+    ]
+  }
+}</code></pre>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p>示例里的 <code>engines.inkase</code> 是插件声明的最低版本，不是当前应用版本；按你实际支持的最低版本填写。</p>
+          </div>
+        </div>
+
+        <h3>3. 写 index.html</h3>
+        <p>
+          桥脚本只注入入口页面。插件页不能用内联 <code>&lt;script&gt;</code>（CSP 不允许），
+          所以逻辑必须放在同源的 <code>main.js</code> 里。
+        </p>
+        <pre><code>&lt;!doctype html&gt;
+&lt;html lang="zh-CN"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Hello 编辑器&lt;/title&gt;
+  &lt;style&gt;
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; background: #111827; color: #e5e7eb; }
+    textarea {
+      flex: 1; resize: none; border: 0; outline: none;
+      padding: 24px; background: transparent; color: inherit;
+      font: 15px/1.7 ui-monospace, Consolas, monospace;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;textarea id="editor" spellcheck="false" placeholder="在这里输入…"&gt;&lt;/textarea&gt;
+  &lt;script src="./main.js" defer&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+        <h3>4. 写 main.js</h3>
+        <pre><code>const editor = document.getElementById('editor')
+let tabId = null
+let saving = false
+
+window.inkase.onActivate((params) =&gt; {
+  tabId = params.tabId
+  return { ready: true, apiVersion: 1 }
+})
+
+window.inkase.handle('document.open', (doc) =&gt; {
+  tabId = doc.tabId
+  editor.value = doc.content ?? ''
+})
+
+function notify(kind, message) {
+  window.inkase.request('ui.notify', { kind, message }).catch(() =&gt; {})
+}
+
+async function save() {
+  if (!tabId || saving) return
+  saving = true
+  try {
+    const snapshot = await window.inkase.request('document.read', { tabId })
+    const result = await window.inkase.request('document.write', {
+      tabId,
+      content: editor.value,
+      baseRevision: snapshot.revision,
+      contentHash: snapshot.contentHash
+    })
+    if (!result.ok) {
+      notify('warning', '文档已在别处修改，请重新打开')
+    }
+  } catch (error) {
+    notify('error', '保存失败：' + (error.message || error.code || '未知错误'))
+  } finally {
+    saving = false
+  }
+}
+
+let timer = 0
+editor.addEventListener('input', () =&gt; {
+  clearTimeout(timer)
+  timer = setTimeout(save, 400)
+})
+
+/* 内核保存前会调用；把去抖窗口里的改动立刻写出 */
+window.inkase.handle('document.flush', async () =&gt; {
+  clearTimeout(timer)
+  await save()
+})
+
+window.inkase.handle('document.close', () =&gt; {
+  clearTimeout(timer)
+  tabId = null
+})</code></pre>
+
+        <h3>5. 安装并打开</h3>
+        <div class="docs-steps">
+          <div class="docs-step">
+            <h4>打包成 .zip</h4>
+            <p>把 <code>hello/</code> 压缩成 zip。压缩包根目录可以直接放 <code>plugin.json</code>，也可以只套一层同名目录。</p>
+          </div>
+          <div class="docs-step">
+            <h4>在设置里安装</h4>
+            <p>打开「设置 → 插件 → 安装插件」，选择 zip。确认框会列出插件名、版本、将接管的后缀与声明的能力。</p>
+          </div>
+          <div class="docs-step">
+            <h4>新建一个 .hello 文件</h4>
+            <p>在工作区里新建或打开任意 <code>.hello</code> 文件，就会由这个插件渲染。改动会写回标签并置脏，按 <kbd>Ctrl</kbd>+<kbd>S</kbd> 才落盘。</p>
+          </div>
+        </div>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p>开发时也可以把整个 <code>hello/</code> 目录直接放进用户插件目录，然后在设置 → 插件里重新扫描，不需要重启应用。</p>
+          </div>
+        </div>
+
+        <h3>用户插件目录</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>系统</th><th>路径</th></tr></thead>
+            <tbody>
+              <tr><td>Windows</td><td><code>%APPDATA%\Inkase\plugins\hello\</code></td></tr>
+              <tr><td>macOS</td><td><code>~/Library/Application Support/Inkase/plugins/hello/</code></td></tr>
+              <tr><td>Linux</td><td><code>~/.config/Inkase/plugins/hello/</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="layout">
+        <h2>目录与打包</h2>
+        <p>插件包只有两种合法布局。两种都要求入口文件名为 <code>index.html</code>。</p>
+
+        <h3>布局 A：清单在压缩包根</h3>
+        <div class="docs-file-tree"><b>hello.zip</b>
+├── plugin.json
+├── index.html
+└── main.js</div>
+
+        <h3>布局 B：只有一个顶层目录</h3>
+        <div class="docs-file-tree"><b>hello.zip</b>
+└── <b>hello/</b>
+    ├── plugin.json
+    ├── index.html
+    └── main.js</div>
+
+        <p>
+          根目录有 <code>plugin.json</code> 时以根为准；根没有、且只有一个顶层目录包含
+          <code>plugin.json</code> 时，使用那个目录作为插件根。
+        </p>
+
+        <h3>安装包上限</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>项目</th><th>上限</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td>条目数</td><td>4000</td><td>解压前按 zip 条目计数</td></tr>
+              <tr><td>解压后总量</td><td>64 MiB</td><td>声明大小与实际解压长度双重校验</td></tr>
+              <tr><td>单个文件</td><td>32 MiB</td><td>超过直接拒绝安装</td></tr>
+              <tr><td>路径深度</td><td>16 段</td><td>拒绝 <code>..</code>、绝对路径、盘符、反斜杠与 NUL</td></tr>
+              <tr><td>文件名长度</td><td>200 字符</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>符号链接条目会被跳过；内置插件 id 不能被同名用户插件覆盖，安装会返回 <code>E_BUILTIN_ID</code>。</p>
+      </section>
+
+      <section id="manifest">
+        <h2>plugin.json 参考</h2>
+        <p>清单是内核与插件之间唯一的契约。清单非法只会让这一个插件不可用，不会阻断应用启动。</p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>字段</th><th>必填</th><th>规则</th></tr></thead>
+            <tbody>
+              <tr><td><code>id</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>形如 <code>acme.pdf</code>，匹配 <code>^[a-z0-9]+(\.[a-z0-9-]+)+$</code>，且必须等于插件目录名。</td></tr>
+              <tr><td><code>name</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>显示名。</td></tr>
+              <tr><td><code>version</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>合法 semver，例如 <code>1.0.0</code>。</td></tr>
+              <tr><td><code>publisher</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>发布者标识。</td></tr>
+              <tr><td><code>description</code></td><td><span class="docs-badge docs-badge--opt">可选</span></td><td>一句话说明。</td></tr>
+              <tr><td><code>engines.inkase</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>只支持 <code>&gt;=x.y.z</code> 写法。</td></tr>
+              <tr><td><code>main</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>插件目录内的相对路径；本地 zip 安装必须是 <code>index.html</code>。</td></tr>
+              <tr><td><code>activationEvents</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>字符串数组，可以为空。v1 只校验与保存，实际激活由 <code>customEditors</code> 的后缀匹配决定。</td></tr>
+              <tr><td><code>capabilities</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>能力数组；未知值返回 <code>E_CAPABILITY_UNKNOWN</code>。</td></tr>
+              <tr><td><code>policy</code></td><td><span class="docs-badge docs-badge--opt">可选</span></td><td>只允许 <code>connectSelf</code> / <code>wasm</code> / <code>frameSelf</code> 三个布尔键。</td></tr>
+              <tr><td><code>contributes</code></td><td><span class="docs-badge docs-badge--req">必填</span></td><td>对象，可以写空对象；目前真正生效的是 <code>customEditors</code>。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>customEditors</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>字段</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>id</code></td><td>插件内唯一，最终注册为 <code>&lt;pluginId&gt;:&lt;editorId&gt;</code>。</td></tr>
+              <tr><td><code>viewLabel</code></td><td>状态栏「当前视图」显示的标签，如 <code>PDF</code>。</td></tr>
+              <tr><td><code>selector[].filenamePattern</code></td><td>只支持 <code>*.ext</code>。带路径、<code>{a,b}</code> 或 <code>**</code> 的写法会被跳过。</td></tr>
+              <tr><td><code>priority</code></td><td><code>default</code> 打开就用；<code>option</code> 表示可选视图。多个插件认领同一后缀时请避免冲突。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>policy：只按声明放宽 CSP</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>键</th><th>效果</th><th>什么时候需要</th></tr></thead>
+            <tbody>
+              <tr><td><code>connectSelf</code></td><td><code>connect-src</code> 追加 <code>'self'</code></td><td>插件要 <code>fetch</code> 自己目录里的 JSON / 字体 / wasm 等资源。</td></tr>
+              <tr><td><code>wasm</code></td><td><code>script-src</code> 追加 <code>'wasm-unsafe-eval'</code></td><td>使用 WebAssembly，例如 pdf.js。</td></tr>
+              <tr><td><code>frameSelf</code></td><td><code>frame-src</code> 允许 <code>'self'</code></td><td>插件内部需要同源子 iframe，例如 draw.io webapp。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          CSP 的基础串固定，插件不能覆盖。未知 <code>policy</code> 键会返回
+          <code>E_POLICY_UNKNOWN</code> 并拒绝加载，避免「写错了却静默生效」。
+        </p>
+
+        <h3>contributes.commands 的现状</h3>
+        <p>
+          <code>commands</code> 会被清单校验器接受，但 v1 还没有把它注册到应用菜单或快捷键。
+          现在不要把关键功能只挂在 <code>contributes.commands</code> 上；菜单请走
+          <code>menu.show</code>，快捷键请先用插件自己的键盘事件。
+        </p>
+      </section>
+
+      <section id="capabilities">
+        <h2>能力与授权</h2>
+        <p>
+          插件在清单里声明自己需要哪些能力。宿主在每次调用前检查声明，<strong>未声明就直接拒绝</strong>，
+          不会把请求转发给插件。
+        </p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>能力</th><th>用途</th><th>内置插件</th><th>未审核插件</th></tr></thead>
+            <tbody>
+              <tr><td><code>document:read</code></td><td>读当前标签正文、文件名、格式、revision</td><td>放行</td><td>不弹窗</td></tr>
+              <tr><td><code>document:write</code></td><td>写回当前标签（内存 + 置脏）</td><td>放行</td><td>首次询问「始终允许 / 拒绝」</td></tr>
+              <tr><td><code>asset:read</code></td><td>读包内资产、打开附件、取资产 URL</td><td>放行</td><td>不弹窗</td></tr>
+              <tr><td><code>asset:write</code></td><td>向容器插入图片/附件、删除、另存</td><td>放行</td><td>逐次询问</td></tr>
+              <tr><td><code>export:write</code></td><td>导出 PNG / SVG</td><td>放行</td><td>逐次询问</td></tr>
+              <tr><td><code>state</code></td><td>读写标签级私有状态</td><td>放行</td><td>不弹窗</td></tr>
+              <tr><td><code>ui:menu</code></td><td>请求宿主渲染右键菜单</td><td>放行</td><td>不弹窗</td></tr>
+              <tr><td><code>ui:status</code></td><td>状态栏指标与 Toast</td><td>放行</td><td>不弹窗</td></tr>
+              <tr><td><code>ui:outline</code></td><td>侧栏大纲（如 PDF 目录）</td><td>放行</td><td>不弹窗</td></tr>
+              <tr><td><code>clipboard:write</code></td><td>写系统剪贴板</td><td>放行</td><td>逐次询问</td></tr>
+              <tr><td><code>network:external</code></td><td>用系统浏览器打开链接</td><td>放行</td><td>逐次询问</td></tr>
+              <tr><td><code>fs:user-pick</code></td><td>弹系统文件选择/保存对话框</td><td>放行</td><td>逐次询问</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          内置插件随安装包分发，声明即授予；用户安装的插件属于 <code>unverified</code>。
+          授权结论在每次方法调用时实时读取，重置授权后对已打开的标签立即生效。
+          <code>document:write</code> 因为自动保存调用频繁，只提供「始终允许 / 拒绝」，不提供「允许一次」。
+        </p>
+      </section>
+
+      <section id="lifecycle">
+        <h2>生命周期</h2>
+        <p>宿主加载 <code>inkase-plugin://&lt;id&gt;/index.html</code> 后，按下面的顺序与插件交互。</p>
+
+        <div class="docs-steps">
+          <div class="docs-step">
+            <h4>activate</h4>
+            <p>iframe 加载完成，宿主发送 <code>{ pluginId, tabId, apiVersion: 1 }</code>。插件必须在 5 秒内返回 <code>{ ready: true, apiVersion: 1 }</code>。</p>
+          </div>
+          <div class="docs-step">
+            <h4>document.open</h4>
+            <p>握手成功后宿主立刻发送当前标签快照：<code>{ tabId, fileName, format, content, revision, contentHash, readOnly }</code>。这份快照用于首次渲染；写入前仍应用 <code>document.read</code> 取最新的 revision / hash。</p>
+          </div>
+          <div class="docs-step">
+            <h4>编辑</h4>
+            <p>插件自行渲染；写回用 <code>document.write</code>，保存位置、主题、缩放等可以放进 <code>state</code>。</p>
+          </div>
+          <div class="docs-step">
+            <h4>document.flush</h4>
+            <p>内核保存前调用，插件把去抖窗口里的改动立刻写出。实现自动保存的插件必须处理它，否则最后几个按键可能丢。</p>
+          </div>
+          <div class="docs-step">
+            <h4>document.close</h4>
+            <p>标签关闭时调用，清理计时器、观察器和临时 DOM。标签切换可能重建 iframe，不要依赖组件实例长期存活。</p>
+          </div>
+        </div>
+
+        <pre><code>window.inkase.onActivate(() =&gt; ({ ready: true, apiVersion: 1 }))
+
+window.inkase.handle('document.open', (doc) =&gt; {
+  // 渲染 doc.content；写入前仍用 document.read 取最新 revision / hash
+})
+
+window.inkase.handle('document.flush', async () =&gt; {
+  await flushPendingChanges()
+})
+
+window.inkase.handle('document.close', () =&gt; {
+  clearTimers()
+})</code></pre>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p>标签切换会卸载并重建编辑器宿主，但标签级状态由宿主保留。阅读位置、缩放这类信息请存进 <code>state.set</code>，切回来时用 <code>state.get</code> 恢复。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="bridge">
+        <h2>window.inkase</h2>
+        <p>
+          桥脚本只注入入口 <code>index.html</code>。它把 <code>postMessage</code> 的帧收发包成一层
+          Promise 接口；插件不需要自己处理消息来源校验。
+        </p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>方法</th><th>作用</th></tr></thead>
+            <tbody>
+              <tr><td><code>request(method, params?, timeoutMs?)</code></td><td>调用宿主方法，返回 Promise。默认 10 秒超时；菜单、文件选择、资源选择、导出这类要等用户操作的请求，请显式传第三个参数 <code>120000</code>。</td></tr>
+              <tr><td><code>onActivate(fn)</code></td><td>注册握手处理函数。宿主发 <code>activate</code> 时调用，返回值作为握手结果。</td></tr>
+              <tr><td><code>handle(method, fn)</code></td><td>注册宿主可调用的方法，例如 <code>document.open</code>、<code>document.flush</code>。</td></tr>
+              <tr><td><code>on(topic, fn)</code></td><td>订阅消息的接口，返回退订函数。v1 宿主没有公开事件；<code>inkase.ready</code> 是桥脚本发给宿主的内部消息，不是给插件的订阅。此接口先保留，不要依赖未列出的 topic。</td></tr>
+              <tr><td><code>registerCallback(fn)</code></td><td>把函数登记成 id，供跨帧消息引用。普通插件很少需要。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>错误不是 Error</h3>
+        <p>
+          宿主拒绝时，Promise 的 reject 值是普通对象 <code>{ code, message }</code>，不是
+          <code>Error</code>。不要只读 <code>error.message</code>，否则可能得到 <code>undefined</code>。
+        </p>
+        <pre><code>try {
+  await window.inkase.request('asset.url', { tabId, packPath: '__document__' })
+} catch (error) {
+  console.warn(error.code, error.message)
+}</code></pre>
+
+        <h3>子页面</h3>
+        <p>
+          桥脚本不会自动注入到插件内部的子页面。确实需要时，在子页面里显式引入保留路径：
+          <code>&lt;script src="/__inkase-bridge__.js"&gt;&lt;/script&gt;</code>。
+        </p>
+      </section>
+
+      <section id="api">
+        <h2>宿主 API 参考</h2>
+        <p>
+          插件通过 <code>window.inkase.request(method, params)</code> 调用下面的方法。
+          <code>tabId</code> 可以省略；如果传入，必须是当前标签，否则返回 <code>E_PERMISSION</code>。
+        </p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>方法</th><th>参数</th><th>返回</th><th>能力</th></tr></thead>
+            <tbody>
+              <tr><td><code>document.read</code></td><td><code>{ tabId? }</code></td><td><code>{ content, revision, contentHash, fileName, format }</code></td><td><code>document:read</code></td></tr>
+              <tr><td><code>document.write</code></td><td><code>{ tabId?, content, baseRevision, contentHash }</code></td><td><code>{ ok: true, revision }</code> 或 <code>{ ok: false, code, currentRevision? }</code></td><td><code>document:write</code></td></tr>
+              <tr><td><code>document.setDirty</code></td><td><code>{ tabId?, dirty }</code></td><td><code>void</code>（当前为幂等空操作；<code>document.write</code> 已置脏）</td><td><code>document:write</code></td></tr>
+              <tr><td><code>asset.url</code></td><td><code>{ tabId?, packPath }</code></td><td><code>{ url }</code>，<code>inkase-asset://</code> 地址</td><td><code>asset:read</code></td></tr>
+              <tr><td><code>asset.list</code></td><td><code>{ tabId?, kind?: 'image' | 'file' }</code></td><td><code>{ items: [{ src, name, kind }] }</code></td><td><code>asset:read</code></td></tr>
+              <tr><td><code>asset.add</code></td><td><code>{ tabId?, kind: 'image' | 'file' }</code></td><td><code>{ src, name, size, mime }</code> 或 <code>null</code></td><td><code>asset:write</code></td></tr>
+              <tr><td><code>asset.remove</code></td><td><code>{ tabId?, packPath }</code></td><td><code>void</code></td><td><code>asset:write</code></td></tr>
+              <tr><td><code>asset.saveAs</code></td><td><code>{ tabId?, packPath, suggestedName? }</code></td><td><code>{ canceled }</code></td><td><code>asset:write</code></td></tr>
+              <tr><td><code>asset.openExternal</code></td><td><code>{ tabId?, packPath }</code></td><td><code>void</code></td><td><code>asset:read</code></td></tr>
+              <tr><td><code>export.image</code></td><td><code>{ tabId?, dataUrl, format: 'png' | 'svg' }</code></td><td><code>void</code></td><td><code>export:write</code></td></tr>
+              <tr><td><code>state.get</code></td><td><code>{ tabId?, key }</code></td><td>任意值或 <code>null</code></td><td><code>state</code></td></tr>
+              <tr><td><code>state.set</code></td><td><code>{ tabId?, key, value }</code></td><td><code>void</code></td><td><code>state</code></td></tr>
+              <tr><td><code>menu.show</code></td><td><code>{ tabId?, x, y, items }</code></td><td><code>{ id }</code> 或 <code>null</code></td><td><code>ui:menu</code></td></tr>
+              <tr><td><code>status.set</code></td><td><code>{ tabId?, items: [{ id, label, value }] }</code></td><td><code>void</code></td><td><code>ui:status</code></td></tr>
+              <tr><td><code>ui.notify</code></td><td><code>{ tabId?, kind, message, detail? }</code></td><td><code>void</code></td><td><code>ui:status</code></td></tr>
+              <tr><td><code>zoom.set</code></td><td><code>{ tabId?, scale }</code></td><td><code>void</code></td><td>无需声明</td></tr>
+              <tr><td><code>outline.set</code></td><td><code>{ tabId?, items: [{ level, text, page }] }</code></td><td><code>void</code></td><td><code>ui:outline</code></td></tr>
+              <tr><td><code>outline.active</code></td><td><code>{ tabId?, page }</code></td><td><code>void</code></td><td><code>ui:outline</code></td></tr>
+              <tr><td><code>clipboard.writeText</code></td><td><code>{ text }</code></td><td><code>void</code></td><td><code>clipboard:write</code></td></tr>
+              <tr><td><code>shell.openExternal</code></td><td><code>{ url }</code></td><td><code>void</code></td><td><code>network:external</code></td></tr>
+              <tr><td><code>dialog.pickFile</code></td><td><code>{ mode: 'open' | 'save', filters?, suggestedName? }</code></td><td><code>{ token, name, size, mime }</code> 或 <code>null</code></td><td><code>fs:user-pick</code></td></tr>
+              <tr><td><code>log</code></td><td><code>{ level: 'info' | 'warn' | 'error', message }</code></td><td><code>void</code></td><td>无需声明</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p><code>document.write</code> 的 <code>baseRevision</code> 与 <code>contentHash</code> 是<strong>写入前当前文档</strong>的状态，取 <code>document.read</code> 的返回值；不要传新内容的哈希。</p>
+            <p><code>menu.show</code>、<code>dialog.pickFile</code>、<code>asset.add</code>、<code>asset.saveAs</code>、<code>export.image</code> 都可能等用户操作，调用时请显式传第三个参数 <code>120000</code>；桥接默认只等 10 秒。</p>
+          </div>
+        </div>
+
+        <div class="docs-callout docs-callout--warn">
+          <div class="docs-callout__icon">!</div>
+          <div>
+            <p><code>asset.list</code> 返回的字段是 <code>src</code>（包内路径）、<code>name</code> 与 <code>kind</code>，没有 <code>packPath</code> 或 <code>size</code>。把 <code>src</code> 原样传给 <code>asset.url</code> / <code>asset.remove</code> / <code>asset.saveAs</code> 的 <code>packPath</code>。</p>
+            <p><code>asset.saveAs</code> 目前只返回「是否取消」，不返回保存后的路径。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="host-api">
+        <h2>宿主 → 插件</h2>
+        <p>这些方法由宿主主动调用，插件用 <code>window.inkase.handle(method, fn)</code> 注册。没有注册时，宿主收到 <code>E_NOT_IMPLEMENTED</code>。</p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>方法</th><th>参数</th><th>插件应做什么</th></tr></thead>
+            <tbody>
+              <tr><td><code>activate</code></td><td><code>{ pluginId, tabId, apiVersion }</code></td><td>返回 <code>{ ready: true, apiVersion: 1 }</code>；5 秒内必须完成。</td></tr>
+              <tr><td><code>document.open</code></td><td><code>{ tabId, fileName, format, content, revision, contentHash, readOnly }</code></td><td>渲染正文；写入前用 <code>document.read</code> 取最新 revision / hash。</td></tr>
+              <tr><td><code>document.close</code></td><td><code>{ tabId }</code></td><td>清理计时器、观察器、临时状态。</td></tr>
+              <tr><td><code>document.flush</code></td><td><code>{}</code></td><td>把去抖中的改动立刻写出；保存前调用，超时 30 秒。</td></tr>
+              <tr><td><code>document.gotoPage</code></td><td><code>{ page }</code></td><td>可选。PDF 这类分页文档跳到指定页。</td></tr>
+              <tr><td><code>document.setZoom</code></td><td><code>{ scale }</code></td><td>可选。按状态栏请求设置缩放。</td></tr>
+              <tr><td><code>document.fitWidth</code></td><td><code>{}</code></td><td>可选。适应宽度。</td></tr>
+              <tr><td><code>search.open</code></td><td><code>{ tabId }</code></td><td>可选。打开插件自己的查找面板；不支持时宿主静默忽略。</td></tr>
+              <tr><td><code>export.image</code></td><td><code>{ tabId, format, mode: 'build' }</code></td><td>可选。菜单栏导出时只返回 <code>{ dataUrl, format }</code>，不要自己落盘。</td></tr>
+              <tr><td><code>document.externalChange</code></td><td><code>{ tabId, content, revision }</code></td><td>预留。外部文件改动时用于重载；当前版本不会主动发送。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          插件自己的保存流程应该调用 <code>document.read</code> / <code>document.write</code>；
+          <strong>不要试图从插件侧请求 <code>document.flush</code></strong>。它是宿主 → 插件方向的方法，
+          宿主没有反向处理器，插件调用只会得到 <code>E_NOT_IMPLEMENTED</code>。
+        </p>
+      </section>
+
+      <section id="assets">
+        <h2>资产与文件</h2>
+        <p>
+          插件永远拿不到绝对路径。容器文档（<code>.mdx</code> / <code>.inkmind</code>）里的图片和附件，
+          用包内路径换一个短期 URL；单文件文档（如 PDF）用魔法路径 <code>__document__</code> 读取本体。
+        </p>
+
+        <h3>读取文档本体</h3>
+        <pre><code>const { url } = await window.inkase.request('asset.url', {
+  tabId,
+  packPath: '__document__'
+})
+const response = await fetch(url)
+const bytes = await response.arrayBuffer()</code></pre>
+
+        <h3>读取容器资产</h3>
+        <pre><code>const { items } = await window.inkase.request('asset.list', {
+  tabId,
+  kind: 'image'
+})
+
+for (const item of items) {
+  const { url } = await window.inkase.request('asset.url', {
+    tabId,
+    packPath: item.src
+  })
+  const img = new Image()
+  img.src = url
+}</code></pre>
+
+        <h3>写入容器资产</h3>
+        <pre><code>const picked = await window.inkase.request('asset.add', {
+  tabId,
+  kind: 'image'
+}, 120000)
+if (picked) {
+  // { src, name, size, mime }
+  console.log(picked.src)
+}</code></pre>
+
+        <h3>资产规则</h3>
+        <ul>
+          <li>URL 形如 <code>inkase-asset://&lt;token&gt;/&lt;packPath&gt;</code>，token 有效期约 10 分钟；过期后重新调用 <code>asset.url</code>。</li>
+          <li>容器根使用 <code>['*']</code> 放行，单文件只放行该文件本身，插件无法枚举工作区。</li>
+          <li>对尚未保存的新容器调用 <code>asset.add</code> / <code>asset.url</code> 会返回 <code>E_NOT_SAVED</code>，先保存再插入资源。</li>
+          <li>对单文件文档调用 <code>asset.list</code> 会返回 <code>E_NOT_IMPLEMENTED</code>。</li>
+          <li><code>dialog.pickFile</code> 返回的 <code>token</code> 本身就是一个可加载的 <code>inkase-asset://</code> 地址，可直接给 <code>fetch</code> / <code>img.src</code>；它不是文件路径。当前 <code>size</code> / <code>mime</code> 是占位值。</li>
+          <li><code>dialog.pickFile</code> 的 <code>mode: 'save'</code> 目前也只返回 token；插件没有任意路径写入能力。导出图片用 <code>export.image</code>，导出容器资源用 <code>asset.saveAs</code>。</li>
+        </ul>
+      </section>
+
+      <section id="ui">
+        <h2>菜单、状态栏与通知</h2>
+        <p>插件只提交数据，宿主负责画。坐标使用插件 iframe 视口里的 <code>clientX</code> / <code>clientY</code>，宿主会自己加上 iframe 偏移。</p>
+
+        <h3>右键菜单</h3>
+        <pre><code>const selected = await window.inkase.request('menu.show', {
+  tabId,
+  x: event.clientX,
+  y: event.clientY,
+  items: [
+    { id: 'copy', label: '复制', hint: 'Ctrl+C' },
+    { separator: true },
+    {
+      id: 'color',
+      label: '分支颜色',
+      swatches: [
+        { id: 'color:red', color: '#ef4444' },
+        { id: 'color:blue', color: '#3b82f6' }
+      ],
+      autoId: 'color:auto',
+      active: 'color:blue'
+    }
+  ]
+}, 120000)
+
+if (selected) {
+  console.log(selected.id)
+}</code></pre>
+
+        <p>
+          菜单最多 200 项、嵌套 3 层、单条文案 200 字符、色板最多 20 色。
+          超出会截断而不是报错；空菜单直接返回 <code>null</code>，宿主不弹空框。
+          选中项必须是真实存在的可用叶子，伪造的 id 一律按取消处理。
+        </p>
+
+        <h3>状态栏与通知</h3>
+        <pre><code>await window.inkase.request('status.set', {
+  tabId,
+  items: [
+    { id: 'page', label: '页', value: '3 / 12' },
+    { id: 'zoom', label: '缩放', value: '120%' }
+  ]
+})
+
+await window.inkase.request('ui.notify', {
+  kind: 'warning',
+  message: '资源尚未保存',
+  detail: '请先保存文档再插入图片'
+})</code></pre>
+
+        <p>
+          <code>ui.notify</code> 的 <code>kind</code> 支持 <code>info</code> / <code>success</code> /
+          <code>warning</code> / <code>error</code>。插件不要自己画常驻错误条；告知类消息统一交给宿主 Toast。
+        </p>
+
+        <h3>侧栏大纲与缩放</h3>
+        <pre><code>await window.inkase.request('outline.set', {
+  tabId,
+  items: [
+    { level: 1, text: '第一章', page: 1 },
+    { level: 2, text: '背景', page: 2 }
+  ]
+})
+
+await window.inkase.request('outline.active', { tabId, page: 2 })
+await window.inkase.request('zoom.set', { tabId, scale: 1.2 })</code></pre>
+      </section>
+
+      <section id="security">
+        <h2>安全与限制</h2>
+        <p>
+          插件运行在独立 origin 的 iframe 里，与宿主跨域；CSP 由主进程按清单 <code>policy</code>
+          拼装，响应头写死，插件不可覆盖。
+        </p>
+        <pre><code>default-src 'none';
+script-src 'self';
+style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob: inkase-asset:;
+font-src 'self';
+media-src 'self' inkase-asset:;
+worker-src 'self';
+connect-src inkase-asset:;
+object-src 'none';
+frame-src 'none';
+base-uri 'none';
+form-action 'none'</code></pre>
+
+        <ul>
+          <li><strong>不能内联脚本</strong>：<code>script-src</code> 没有 <code>'unsafe-inline'</code>，入口和子页面都必须用外部 JS 文件。</li>
+          <li><strong>不能 eval</strong>：也没有 <code>'unsafe-eval'</code>；需要 wasm 时在清单里声明 <code>policy.wasm</code>。</li>
+          <li><strong>没有任意网络</strong>：<code>connect-src</code> 只有 <code>inkase-asset:</code>，可选加 <code>'self'</code>；外链交给 <code>shell.openExternal</code>，只接受 <code>http(s)</code>。</li>
+          <li><strong>没有任意路径</strong>：资产只能通过 token 读取；文件选择返回的是 token，不是绝对路径。</li>
+          <li><strong>不能直接写磁盘</strong>：<code>document.write</code> 只改内存并置脏，落盘由内核保存流程负责。</li>
+          <li><strong>冲突不静默覆盖</strong>：<code>baseRevision</code> 或 <code>contentHash</code> 不匹配时返回 <code>E_CONFLICT</code>，插件应重新读取。</li>
+        </ul>
+
+        <div class="docs-callout docs-callout--warn">
+          <div class="docs-callout__icon">!</div>
+          <div>
+            <p>插件提交给宿主的 <code>content</code>、菜单项、状态栏项、日志消息都应当作数据渲染，不要注入宿主 DOM。宿主负责渲染，不负责执行插件给的字符串。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="debug">
+        <h2>调试与错误</h2>
+        <p>
+          设置中心「插件」节会显示每个插件的状态、版本、发布者、接管的后缀、声明的能力与错误码。
+          清单有问题时该行标红；修复后重新扫描即可，不需要重启。
+        </p>
+
+        <h3>常用错误码</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>错误码</th><th>含义 / 处理</th></tr></thead>
+            <tbody>
+              <tr><td><code>E_PERMISSION</code></td><td>未声明能力，或请求了别的标签。检查 <code>capabilities</code> 与 <code>tabId</code>。</td></tr>
+              <tr><td><code>E_TIMEOUT</code></td><td>对端超时。菜单、文件选择等要等用户的请求，调用时传 <code>120000</code>；宿主 → 插件的 <code>document.open</code> / <code>document.flush</code> 分别有 30 秒超时。</td></tr>
+              <tr><td><code>E_CONFLICT</code></td><td>文档已在别处修改。重新 <code>document.read</code> 后重试。</td></tr>
+              <tr><td><code>E_NO_TAB</code></td><td>标签已关闭，忽略这次操作。</td></tr>
+              <tr><td><code>E_NOT_IMPLEMENTED</code></td><td>方法未实现或方向不对（例如插件请求 <code>document.flush</code>）。</td></tr>
+              <tr><td><code>E_ASSET_FORBIDDEN</code></td><td>路径越界、token 过期或不在 allow 清单。</td></tr>
+              <tr><td><code>E_NOT_SAVED</code></td><td>容器还没保存，先保存再插入资源。</td></tr>
+              <tr><td><code>E_BAD_REQUEST</code></td><td>参数形状不对，例如导出不是 <code>data:image/</code> 开头。</td></tr>
+              <tr><td><code>E_PLUGIN_DISPOSED</code></td><td>通道已销毁，通常发生在标签切换或插件卸载之后。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>日志与审计</h3>
+        <pre><code>window.inkase.request('log', {
+  level: 'info',
+  message: '打开文档：' + doc.fileName
+})</code></pre>
+        <p>
+          安装、卸载、授权决定、权限拒绝、资产 403、插件加载错误会写入
+          <code>%APPDATA%\Inkase\logs\plugin-audit.jsonl</code>（其他平台在对应的
+          <code>userData/logs/</code> 下）。普通读调用不记。
+        </p>
+
+        <h3>插件一直停在「加载中」</h3>
+        <ul>
+          <li>握手是否在 5 秒内完成；<code>onActivate</code> 是否返回了 <code>{ ready: true, apiVersion: 1 }</code>。</li>
+          <li>是否用了内联 <code>&lt;script&gt;</code>，被 CSP 拦掉后桥脚本没有执行。</li>
+          <li>入口是不是 <code>index.html</code>；子页面有没有自己引入桥脚本。</li>
+          <li>清单 <code>id</code> 是否与目录名一致。</li>
+        </ul>
+      </section>
+
+      <section id="publish">
+        <h2>发布与安装</h2>
+        <p>
+          当前只支持本地 <code>.zip</code> 安装，没有远程插件市场。安装分两阶段：先预检并解压到暂存目录，
+          用户在确认框里看过插件名、版本、发布者、能力与将接管的后缀后，才真正落盘。
+        </p>
+        <ul>
+          <li>安装或升级同一个 id 会覆盖旧目录，并<strong>清空该插件的所有授权记录</strong>；升级可能换能力，旧授权不能自动继承。</li>
+          <li>升级前必须关闭正在使用该插件的标签；渲染层会先做标签门禁，不会自动关掉可能有未保存内容的标签。</li>
+          <li>只能卸载用户安装的插件；内置插件不可卸载。</li>
+          <li>内置插件 id 不能被同名包覆盖，安装会返回 <code>E_BUILTIN_ID</code>。</li>
+          <li>安装阶段不执行插件代码，只读清单与检查入口文件是否存在。</li>
+        </ul>
+
+        <div class="docs-callout docs-callout--ok">
+          <div class="docs-callout__icon">✓</div>
+          <div>
+            <p>插件开发完成后，建议至少验证三件事：新建文件能渲染、修改后保存能落盘、关闭再打开内容不丢。</p>
+          </div>
+        </div>
+      </section>
+
+      <footer class="docs-footer">
+        <p>
+          接口以实际代码为准；如果文档与行为不一致，
+          以 <a href="https://github.com/jingzhonghui/Inkase" target="_blank" rel="noopener">仓库代码</a> 为准。
+        </p>
+        <p><a href="../">返回官网</a> · <a href="../en/plugins/" hreflang="en" lang="en">English version</a></p>
+      </footer>
+
+    </article>
+  </div>
+</main>
+
+<script src="../assets/docs.js" defer></script>
+</body>
+</html>
