@@ -43,6 +43,27 @@
       .page canvas {
         display: block;
       }
+      /*
+       * 文本层：canvas 上方的透明文字，用来选中/复制。
+       * 位置与字号由 `src/text-layer.js` 逐项写入，这里只给定位与视觉规则。
+       */
+      .pdf-text-layer {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        line-height: 1;
+        opacity: 1;
+      }
+      .pdf-text-layer span {
+        position: absolute;
+        white-space: pre;
+        transform-origin: 0 0;
+        color: transparent;
+        cursor: text;
+      }
+      .pdf-text-layer span::selection {
+        background: rgba(0, 120, 212, 0.35);
+      }
       /* 底部工具栏：页码在底部，缩放进 Ctrl+滚轮，不再放 +/- 按钮 */
       #toolbar {
         flex: 0 0 auto;

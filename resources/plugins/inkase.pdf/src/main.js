@@ -13,6 +13,7 @@
  * 声明 `document:read` 只是为了拿文件名。
  */
 import * as pdfjsLib from '../vendor/pdf.min.mjs'
+import { renderTextLayer, removeTextLayer } from './text-layer.js'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   '../vendor/pdf.worker.min.mjs',
@@ -100,6 +101,7 @@ function clearSlot(slot) {
     slot.canvas.remove()
     slot.canvas = null
   }
+  removeTextLayer(slot.el)
   slot.renderedScale = 0
   slot.rendering = false
 }
@@ -167,7 +169,22 @@ async function ensureRendered(slot) {
     })
     slot.renderTask = task
     await task.promise
+    // 渲染期间可能已经缩放/换文档；此时画布已被 clearSlot 移除，
+    // 不能再把旧任务的 scale 记成已渲染，否则新 scale 会误判为「已画好」。
+    if (generation !== state.generation || !state.doc) return
     slot.renderedScale = state.scale
+
+    // canvas 画完再铺文字层：文字层是独立的透明 span，选中/复制都靠它。
+    // 文本内容异步取，期间可能已经缩放/换文档，取回后必须再校验一次。
+    try {
+      const textContent = await page.getTextContent()
+      if (generation === state.generation && state.doc) {
+        renderTextLayer(slot.el, textContent, viewport, pdfjsLib.Util.transform)
+      }
+    } catch (textError) {
+      // 文字层失败不影响阅读，只是这一页选不中文字
+      console.warn(`[pdf] 第 ${slot.pageNumber} 页文本层生成失败`, textError)
+    }
   } catch (error) {
     // 缩放时取消渲染会抛 RenderingCancelledException，属于预期
     if (!error || error.name !== 'RenderingCancelledException') {

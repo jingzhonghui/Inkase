@@ -12,12 +12,11 @@
  * 留在 `EditorPanel` 的分支里；这也是对计划 Task 2「登记五个内置编辑器」的
  * 有意偏离（见批次 A 的交付说明）。
  *
- * 目前只剩 PDF 与图片两种：图表（`.drawio`）一直是插件 `inkase.drawio`，
- * 思维导图也已迁到插件 `inkase.mindmap`。
+ * 目前只剩图片一种：PDF 已交给内置插件 `inkase.pdf`，图表（`.drawio`）一直是
+ * 插件 `inkase.drawio`，思维导图也已迁到插件 `inkase.mindmap`。
  */
 import { registerEditor } from './editor-registry'
 import ImageViewer from './ImageViewer.vue'
-import PdfViewer from './PdfViewer.vue'
 
 /** 上一次登记返回的注销函数：重复调用时先撤旧再登新，避免注册表里堆两层 */
 const disposers: (() => void)[] = []
@@ -30,7 +29,8 @@ const disposers: (() => void)[] = []
  * 注册表：写操作要经过审批、资产只以 token 暴露、右键菜单走 `menu.show`——
  * 这些约束只有走插件通道才真的成立，写在内核里等于留一条绕过它们的路。
  * 插件被停用时 `.inkmind` 会落进 `PluginUnavailable` 的「插件停用」态，
- * 不再回落到内核实现（半迁移的编辑器比不可用更糟）。
+ * 不再回落到内核实现（半迁移的编辑器比不可用更糟）。PDF 同理：它不可降级，
+ * 内核不再保留 `PdfViewer`，插件停用/缺失时由 `EditorPanel` 出占位页。
  */
 export function registerBuiltinEditors(): void {
   for (const off of disposers.splice(0)) off()
@@ -40,11 +40,6 @@ export function registerBuiltinEditors(): void {
       id: 'core.image',
       match: (ctx) => ctx.format === 'image',
       component: ImageViewer
-    }),
-    registerEditor({
-      id: 'core.pdf',
-      match: (ctx) => ctx.format === 'pdf',
-      component: PdfViewer
     })
   )
 }

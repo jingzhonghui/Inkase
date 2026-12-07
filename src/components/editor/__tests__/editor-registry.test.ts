@@ -27,10 +27,12 @@ describe('editor registry', () => {
     expect(resolveEditor(ctx('a.pdf', 'pdf'))).toBeNull()
   })
 
-  it('内置登记只剩图片 / PDF；导图与图表都交给插件，无插件时回退文本', () => {
+  it('内置登记只剩图片；PDF / 导图 / 图表都交给插件，无插件时返回 null', () => {
     registerBuiltinEditors()
     expect(resolveEditor(ctx('pic.png', 'image'))?.id).toBe('core.image')
-    expect(resolveEditor(ctx('doc.pdf', 'pdf'))?.id).toBe('core.pdf')
+    // PDF 已完全交给 `inkase.pdf`：内核不再保留查看器，插件停用时由
+    // `EditorPanel` 的 `PluginUnavailable` 占位，而不是回落到内核组件。
+    expect(resolveEditor(ctx('doc.pdf', 'pdf'))).toBeNull()
     // 思维导图 / 图表已迁成插件；插件停用/缺失时返回 null，由调用方兜底文本编辑器
     expect(resolveEditor(ctx('map.inkmind', 'mindmap'))).toBeNull()
     expect(resolveEditor(ctx('flow.drawio', 'diagram'))).toBeNull()

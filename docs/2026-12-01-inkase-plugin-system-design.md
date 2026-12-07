@@ -1130,7 +1130,7 @@ interface PluginListItem {
 | 单测 | 清单校验、能力判定、RPC 编解码与回调 id、协议路径解析、token 签发/校验/过期、revision 冲突、格式注册表、编辑器注册表、命令注册表、设置分节注册表 | vitest（沿用现有 196 个测试文件） |
 | 集成 | 测试插件 + 完整握手 + 一次读写往返 + 能力拒绝 | vitest + jsdom |
 | 安全冒烟 | `parent.document` 抛 SecurityError、越界资产 403、未声明能力拒绝 | `scripts/smoke-plugin.mjs` 启动真实 Electron，断言退出码 |
-| 等价迁移 | 三个编辑器迁移后行为不变 | 复用 `MindMapEditor.test.ts` / `PdfViewer.position.test.ts` 的断言 |
+| 等价迁移 | 三个编辑器迁移后行为不变 | 复用 `MindMapEditor.test.ts` 的断言；PDF 由 `resources/plugins/inkase.pdf/__tests__/text-layer.test.ts` 与 `editor-panel-plugin-fallback.test.ts` 覆盖 |
 | 构建 | `after-pack` 校验插件目录齐全 | `build/__tests__/after-pack.test.ts` |
 
 ### 17.2 阶段 0–2 的验收清单

@@ -27,7 +27,6 @@ const STUBS = {
   IrEditor: true,
   PreviewPanel: true,
   ImageViewer: true,
-  PdfViewer: true,
   HtmlPreview: true,
   AiPanel: true,
   GraphView: true,

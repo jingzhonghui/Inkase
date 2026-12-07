@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import EditorPanel from '../EditorPanel.vue'
+import { registerBuiltinEditors } from '../builtin-editors'
 import { resetEditorRegistry } from '../editor-registry'
 import { resetPluginRegistry } from '../../../plugins/registry'
 import { useFileStore } from '../../../stores/file'
@@ -62,7 +63,10 @@ describe('EditorPanel 插件不可用回退', () => {
     Object.defineProperty(window, 'electronAPI', { value: {}, configurable: true })
   })
 
-  it('PDF 插件被停用时显示占位页而不是纯文本', async () => {
+  it('PDF 插件被停用时显示占位页而不是纯文本（真实启动含内置登记）', async () => {
+    // 真实启动会先登记内核编辑器。PDF 已经交给插件，这颗内置编辑器不能
+    // 继续在插件停用时接管 `.pdf`，否则占位页永远不会出现。
+    registerBuiltinEditors()
     const plugins = usePluginStore()
     plugins.items = [
       {
