@@ -292,7 +292,8 @@ const shikiTheme = computed(() => themeStore.isDark ? 'github-dark' : 'github-li
 
 // ────── Link click ──────
 function handleLinkClick(event: MouseEvent): void {
-  if (!event.ctrlKey && !event.metaKey) return
+  // 预览不是编辑器：普通左键点链接就该打开。早先只处理 Ctrl/⌘ 点击，
+  // 普通点击会走 `<a href>` 的默认导航，把整个 Electron 窗口带到外站。
   if (event.button !== 0) return
 
   const target = event.target as HTMLElement

@@ -40,6 +40,7 @@ import {
   openReleasesPage
 } from './updater'
 import { inspectLaunchTarget, parseLaunchTargets, type LaunchTarget } from './launch-target'
+import { decideNavigation } from './navigation'
 import { SyncEngine } from './sync/engine'
 import { GitSyncProvider } from './sync/git-provider'
 import { createWebdavClient, WebdavSyncProvider } from './sync/webdav-provider'
@@ -333,8 +334,18 @@ function createWindow(): void {
   win.on('maximize', scheduleWindowStateSave)
   win.on('unmaximize', scheduleWindowStateSave)
 
+  // 同窗口导航兜底：渲染层没拦住的链接不能把应用窗口带到外站。
+  win.webContents.on('will-navigate', (event, url) => {
+    const action = decideNavigation(url, win.webContents.getURL())
+    if (action === 'allow') return
+    event.preventDefault()
+    if (action === 'external') void shell.openExternal(url)
+  })
+
   win.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (decideNavigation(details.url, win.webContents.getURL()) === 'external') {
+      void shell.openExternal(details.url)
+    }
     return { action: 'deny' }
   })
 
