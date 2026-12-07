@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { IconEye, IconEyeOff, IconX } from '@tabler/icons-vue'
 import { useSyncStore } from '../../stores/sync'
 import { useFileStore } from '../../stores/file'
+import { notifyError } from '../../stores/notification'
 import Tooltip from '../common/Tooltip.vue'
 import SyncConflictDialog from './SyncConflictDialog.vue'
 import type { ConflictChoice, SyncProviderKind } from '../../../shared/sync/types'
@@ -25,7 +26,6 @@ const statusLabel = computed<Record<string, string>>(() => ({
 }))
 
 const showingConfigForm = ref(false)
-const actionError = ref<string | null>(null)
 
 /** 未配置时的 provider 选择（仅未配置可见，设计 §10.2 不支持热切换） */
 const providerKind = ref<SyncProviderKind>('git')
@@ -84,31 +84,26 @@ const conflictDialogFiles = computed(() =>
 const remoteUrl = ref('')
 
 async function onPull(): Promise<void> {
-  actionError.value = null
   const res = await syncStore.pull()
-  if (!res.success) actionError.value = res.error ?? '拉取失败'
+  if (!res.success) notifyError('拉取失败', res.error)
 }
 
 async function onPush(): Promise<void> {
-  actionError.value = null
   const res = await syncStore.push()
-  if (!res.success) actionError.value = res.error ?? '推送失败'
+  if (!res.success) notifyError('推送失败', res.error)
 }
 
 async function onContinueRebase(): Promise<void> {
-  actionError.value = null
   const res = await syncStore.continueRebase()
-  if (!res.success) actionError.value = res.error ?? '继续合并失败'
+  if (!res.success) notifyError('继续合并失败', res.error)
 }
 
 async function onAbortRebase(): Promise<void> {
-  actionError.value = null
   const res = await syncStore.abortRebase()
-  if (!res.success) actionError.value = res.error ?? '中止合并失败'
+  if (!res.success) notifyError('中止合并失败', res.error)
 }
 
 async function onEnable(): Promise<void> {
-  actionError.value = null
   const res =
     providerKind.value === 'webdav'
       ? await syncStore.enable({
@@ -127,23 +122,21 @@ async function onEnable(): Promise<void> {
           autoPush: syncStore.autoPush
         })
   showingConfigForm.value = false
-  if (!res.success) actionError.value = res.error ?? '启用同步失败'
+  if (!res.success) notifyError('启用同步失败', res.error)
 }
 
 /** 单个冲突文件选边（webdav 弹窗）：把该文件的 local/remote 选择提交给主进程 */
 async function onResolveConflict(path: string, choice: ConflictChoice['choice']): Promise<void> {
-  actionError.value = null
   const res = await syncStore.resolveConflicts([{ path, choice }])
-  if (!res.success) actionError.value = res.error ?? '解决冲突失败'
+  if (!res.success) notifyError('解决冲突失败', res.error)
 }
 
 /** 一次性为全部冲突文件选同一边（webdav 弹窗） */
 async function onResolveAllConflicts(choice: ConflictChoice['choice']): Promise<void> {
-  actionError.value = null
   const choices = syncStore.conflictedFiles.map((path) => ({ path, choice }))
   if (choices.length === 0) return
   const res = await syncStore.resolveConflicts(choices)
-  if (!res.success) actionError.value = res.error ?? '解决冲突失败'
+  if (!res.success) notifyError('解决冲突失败', res.error)
 }
 
 /** 弹窗里点「打开」：直接用绝对路径打开，避免索引与列表错位 */
@@ -168,12 +161,10 @@ async function onToggleAutoPush(value: boolean): Promise<void> {
 }
 
 async function onDisable(): Promise<void> {
-  actionError.value = null
   await syncStore.disable()
 }
 
 function onClosePanel(): void {
-  actionError.value = null
   syncStore.closePanel()
 }
 
@@ -209,15 +200,6 @@ async function onOpenConflictFile(index: number): Promise<void> {
         </button>
       </Tooltip>
     </div>
-
-    <!-- 操作错误提示 -->
-    <p
-      v-if="actionError"
-      class="sync-panel-error"
-      data-test="sync-action-error"
-    >
-      {{ actionError }}
-    </p>
 
     <!-- 未配置：引导 -->
     <div
@@ -654,12 +636,6 @@ async function onOpenConflictFile(index: number): Promise<void> {
   background-color: var(--color-bg-secondary);
   padding: 0 3px;
   border-radius: 3px;
-}
-
-.sync-panel-error {
-  font-size: calc(var(--ui-font-size) - 1px);
-  color: var(--color-danger, #ef4444);
-  margin: 0 0 8px;
 }
 
 .sync-panel-form {

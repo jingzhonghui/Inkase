@@ -85,7 +85,14 @@ export interface MdxDocument {
   settings: MdxSettings
 }
 
-export type DocumentFormat = 'mdx' | 'markdown' | 'image' | 'pdf' | 'mindmap' | 'diagram'
+/**
+ * 文档格式标识的唯一来源在 `shared/documents/format.ts`——插件可以注册新格式，
+ * 因此这里不再是封闭联合类型。保留本文件的重导出是为了不打断既有的
+ * `import type { DocumentFormat } from '@/types/mdx'` 调用点。
+ */
+import type { BuiltinFormat, DocumentFormat } from '../../shared/documents/format'
+
+export type { BuiltinFormat, DocumentFormat }
 
 /** 只有 Markdown 文档格式支持编辑和保存；新增格式默认按只读处理。 */
 export function isEditableMarkdownFormat(format?: DocumentFormat | null): boolean {

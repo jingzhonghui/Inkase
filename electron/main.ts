@@ -14,11 +14,6 @@ import {
 import { registerMindMapHandlers } from './ipc/mindmap-handlers'
 import { registerPdfHandlers } from './ipc/pdf-handlers'
 import { registerPreviewProtocol, registerPreviewSchemePrivileges } from './ipc/preview-protocol'
-import {
-  registerDiagramProtocol,
-  registerDiagramSchemePrivileges
-} from './diagram/protocol'
-import { registerDiagramHandlers } from './diagram/handlers'
 import { registerThemeHandlers } from './ipc/theme-handlers'
 import {
   hadAbnormalExit,
@@ -27,7 +22,6 @@ import {
   writeRecoverySnapshot,
   clearRecoverySnapshot
 } from './recovery'
-import { resolveExistingUserGuidePath } from './user-guide'
 import { matchesBinding, normalizePlatform, type KeyEventLike } from '../shared/shortcuts/binding'
 import { registerAiHandlers, disposeAiServices } from './ai/ipc-handlers'
 import {
@@ -46,6 +40,7 @@ import {
   openReleasesPage
 } from './updater'
 import { inspectLaunchTarget, parseLaunchTargets, type LaunchTarget } from './launch-target'
+import { decideNavigation } from './navigation'
 import { SyncEngine } from './sync/engine'
 import { GitSyncProvider } from './sync/git-provider'
 import { createWebdavClient, WebdavSyncProvider } from './sync/webdav-provider'
@@ -54,6 +49,21 @@ import { createWorkspaceWatcher } from './sync/watcher'
 import { registerSyncHandlers } from './ipc/sync-handlers'
 import { registerExternalWatchHandlers } from './ipc/watch-handlers'
 import { registerGraphHandlers } from './graph/handlers'
+import {
+  getPluginPolicy,
+  PLUGIN_ASSET_SECRET,
+  refreshPluginIndex,
+  registerPluginHandlers,
+  resolvePluginDir
+} from './plugins/handlers'
+import { registerPluginProtocol, registerPluginSchemePrivileges } from './plugins/protocol'
+import { appendAudit } from './plugins/audit'
+import { registerPluginCapabilityHandlers } from './ipc/plugin-capability-handlers'
+import {
+  registerAssetProtocol,
+  registerAssetSchemePrivileges
+} from './plugins/asset-protocol'
+import { isPathWithinRoot } from './workspace/workspace-authorization'
 import {
   loadWindowState,
   resolveWindowState,
@@ -70,8 +80,25 @@ if (process.env.APPIMAGE) {
 
 // privileged scheme 注册必须在 app ready 之前（协议处理器在 whenReady 中注册）
 registerPreviewSchemePrivileges()
-// draw.io webapp 走自己的协议：同样要在 ready 之前声明特权
-registerDiagramSchemePrivileges()
+// 插件静态资源协议：privileges 同样必须在 ready 之前声明
+registerPluginSchemePrivileges()
+// 插件资产协议（容器内图片/附件）：同上
+registerAssetSchemePrivileges()
+
+/**
+ * 资产 token 的签名密钥。
+ *
+ * 仅存内存：应用重启后旧 token 自然失效，不需要额外的吊销逻辑。
+ */
+const ASSET_TOKEN_SECRET = PLUGIN_ASSET_SECRET
+
+/** 沙箱冒烟用的探针插件 id（不合规 id 会被校验器拒，这里用合法形态） */
+const PROBE_PLUGIN_ID = 'inkase.probe'
+
+/** 仅在 `--plugin-sandbox-probe` 下非空：探针目录绝对路径 */
+const probePluginDir = process.argv.includes('--plugin-sandbox-probe')
+  ? resolve(__dirname, '../../resources/probe-plugin')
+  : null
 
 let mainWindow: BrowserWindow | null = null
 const pendingOpenTargets: LaunchTarget[] = []
@@ -173,6 +200,43 @@ function focusMainWindow(): void {
 /**
  * 创建主窗口
  */
+/**
+ * 沙箱冒烟：加载「宿主页 + sandbox iframe」组合，把结论打到 stdout。
+ *
+ * 为什么不是直接 `loadURL('inkase-plugin://...')`：顶层窗口里 `parent` 就是自己，
+ * `parent.document` 永远不抛错，测出来的 `isolated=false` 是假阴性。必须让插件
+ * 真的跑在 iframe 里，且 iframe 与宿主页跨域——这正是生产里的结构。
+ */
+function runPluginSandboxProbe(probeDir: string): void {
+  const probe = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  let reported = false
+  const report = (text: string): void => {
+    if (reported) return
+    reported = true
+    process.stdout.write(`${text}\n`)
+    setTimeout(() => app.exit(text.includes('"isolated":true') ? 0 : 1), 50)
+  }
+
+  probe.webContents.on('console-message', (_event, _level, message) => {
+    if (message.includes('PROBE_RESULT')) report(message)
+  })
+
+  probe.loadFile(join(probeDir, 'host.html')).catch((error: unknown) => {
+    report(`PROBE_RESULT {"error":"${error instanceof Error ? error.message : String(error)}"}`)
+  })
+
+  // 兜底：探针脚本自己炸了也不能让 CI 挂死
+  setTimeout(() => report('PROBE_RESULT {"error":"timeout"}'), 20_000)
+}
+
 function createWindow(): void {
   // 开发模式用项目根目录，生产模式用 out 的上级目录
   const iconPath = is.dev
@@ -206,8 +270,8 @@ function createWindow(): void {
   /**
    * 快捷键的兜底转发。
    *
-   * 图表编辑时焦点在 draw.io 的 iframe 里（跨域），keydown 不会冒泡到页面，
-   * 渲染层的监听收不到 Ctrl+S，用户会觉得「按了没反应」。
+   * 文档编辑时焦点可能落在跨域 iframe 里（draw.io 插件的子画布、PDF 插件等），
+   * keydown 不会冒泡到页面，渲染层的监听收不到 Ctrl+S，用户会觉得「按了没反应」。
    * 这里在 webContents 层统一拦截：preventDefault 之后页面不会再收到这次按键，
    * 因此渲染层只经由 IPC 处理一次，不会重复保存。
    *
@@ -270,8 +334,18 @@ function createWindow(): void {
   win.on('maximize', scheduleWindowStateSave)
   win.on('unmaximize', scheduleWindowStateSave)
 
+  // 同窗口导航兜底：渲染层没拦住的链接不能把应用窗口带到外站。
+  win.webContents.on('will-navigate', (event, url) => {
+    const action = decideNavigation(url, win.webContents.getURL())
+    if (action === 'allow') return
+    event.preventDefault()
+    if (action === 'external') void shell.openExternal(url)
+  })
+
   win.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (decideNavigation(details.url, win.webContents.getURL()) === 'external') {
+      void shell.openExternal(details.url)
+    }
     return { action: 'deny' }
   })
 
@@ -353,7 +427,7 @@ async function bootstrap(): Promise<void> {
     focusMainWindow()
   })
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     electronApp.setAppUserModelId('com.inkase.app')
 
     // 默认打开或关闭开发者工具（仅开发环境）
@@ -379,17 +453,6 @@ async function bootstrap(): Promise<void> {
      * 与 `normalizePlatform` 的入参同源，调用方不需要再做映射。
      */
     ipcMain.handle(IPC_CHANNELS.APP.GET_PLATFORM, () => process.platform)
-    ipcMain.handle(IPC_CHANNELS.APP.GET_USER_GUIDE_PATH, () => {
-      const guidePath = resolveExistingUserGuidePath({
-        isPackaged: app.isPackaged,
-        appPath: app.getAppPath(),
-        resourcesPath: process.resourcesPath,
-        existsSync: fs.existsSync
-      })
-      return guidePath
-        ? { success: true, data: guidePath }
-        : { success: false, error: '内置使用教程不存在，请重新安装 Inkase。' }
-    })
     ipcMain.handle(IPC_CHANNELS.APP.RECOVERY_STATUS, () => ({
       success: true,
       data: { available: hadAbnormalExit() }
@@ -440,17 +503,26 @@ async function bootstrap(): Promise<void> {
     // 注册思维导图格式互通（XMind）handlers
     registerMindMapHandlers()
 
-    // 注册图表（draw.io webapp）能力探测 handlers
-    registerDiagramHandlers()
-
-    // 注册主题 → nativeTheme.themeSource（图表 iframe 靠它翻色，不必重建）
+    // 注册主题 → nativeTheme.themeSource（插件 iframe 靠它翻色，不必重建）
     registerThemeHandlers()
 
     // 注册 HTML 预览协议 handlers
     registerPreviewProtocol()
 
-    // 注册 draw.io webapp 协议 handlers（图表编辑器用 iframe 加载它）
-    registerDiagramProtocol()
+    // 插件资产协议：容器内图片/附件的读取（token 由 handlers 签发）
+    registerAssetProtocol({
+      secret: ASSET_TOKEN_SECRET,
+      realpath: (p) => fs.realpathSync(p),
+      isWithinRoot: (root, target) => isPathWithinRoot(root, target),
+      // 403 写审计（旁路，失败不影响响应）
+      onDenied: (detail) =>
+        appendAudit(join(app.getPath('userData'), 'logs', 'plugin-audit.jsonl'), {
+          pluginId: 'asset',
+          action: 'asset-denied',
+          result: '403',
+          detail: detail.slice(0, 300)
+        })
+    })
 
     // 注册同步 IPC handlers
     registerSyncHandlers(syncEngine, () => mainWindow)
@@ -463,6 +535,33 @@ async function bootstrap(): Promise<void> {
 
     // 注册知识图谱 handlers
     registerGraphHandlers()
+
+    // 注册插件发现 handlers（内置 + 用户插件目录）
+    registerPluginHandlers()
+    // 插件可代用户做的系统操作：剪贴板 / 外部链接 / 选文件
+    registerPluginCapabilityHandlers()
+
+    // 先建一次插件索引，再挂协议：插件 iframe 一打开就要能解析到磁盘目录
+    await refreshPluginIndex()
+    registerPluginProtocol({
+      // 冒烟模式下额外放行探针目录（它不在插件索引里，也不进安装包）
+      resolvePluginDir: (id) =>
+        probePluginDir && id === PROBE_PLUGIN_ID ? probePluginDir : resolvePluginDir(id),
+      getPolicy: getPluginPolicy,
+      // draw.io webapp 留在 resources/drawio 原地，不复制进插件目录
+      resolveWebappDir: (id) =>
+        id === 'inkase.drawio'
+          ? is.dev
+            ? join(app.getAppPath(), 'resources', 'drawio')
+            : join(process.resourcesPath, 'drawio')
+          : null
+    })
+
+    // 沙箱冒烟：只开一个隐藏窗口加载探针，不建主窗口
+    if (probePluginDir) {
+      runPluginSandboxProbe(probePluginDir)
+      return
+    }
 
     createWindow()
 

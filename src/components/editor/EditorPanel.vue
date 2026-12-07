@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { IconSourceCode, IconWorldWww } from '@tabler/icons-vue'
 import { useFileStore } from '../../stores/file'
+import { usePluginStore } from '../../stores/plugins'
 import { useAiStore } from '../../stores/ai'
 import { useGraphStore } from '../../stores/graph'
 import { useWorkspaceStore } from '../../stores/workspace'
@@ -13,24 +14,13 @@ import SourceEditor from './SourceEditor.vue'
 import IrEditor from './IrEditor.vue'
 import PreviewPanel from './PreviewPanel.vue'
 import MarkdownToolbar from './MarkdownToolbar.vue'
-import ImageViewer from './ImageViewer.vue'
-import PdfViewer from './PdfViewer.vue'
 import HtmlPreview from './HtmlPreview.vue'
+import PluginUnavailable from '../plugins/PluginUnavailable.vue'
 import TabBar from './TabBar.vue'
+import { resolveEditor, editorRegistryRevision } from './editor-registry'
+import { pluginCapabilities } from '../../plugins/registry'
 import { Splitpanes, Pane } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
-
-/**
- * 思维导图编辑器按需加载：
- * 渲染核心约 120KB，没必要进入首屏包。
- */
-const MindMapEditor = defineAsyncComponent(() => import('./MindMapEditor.vue'))
-
-/**
- * 图表编辑器同样按需加载：它本体只有一个 iframe，
- * 但配套的桥接/图标/工具栏没必要进首屏。
- */
-const DiagramEditor = defineAsyncComponent(() => import('./DiagramEditor.vue'))
 
 /**
  * 知识图谱同样按需加载：索引之外的仿真、绘制、问题清单只在打开图谱时才需要，
@@ -39,6 +29,7 @@ const DiagramEditor = defineAsyncComponent(() => import('./DiagramEditor.vue'))
 const GraphView = defineAsyncComponent(() => import('../graph/GraphView.vue'))
 
 const fileStore = useFileStore()
+const pluginStore = usePluginStore()
 const aiStore = useAiStore()
 const graphStore = useGraphStore()
 const workspaceStore = useWorkspaceStore()
@@ -93,13 +84,86 @@ watch(
 const showPreview = computed(() => fileStore.effectiveEditorMode === 'split')
 const isIrMode = computed(() => fileStore.effectiveEditorMode === 'ir')
 const hasOpenFile = computed(() => fileStore.tabs.length > 0 && fileStore.activeTabId !== null)
-const isImageTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'image')
-const isPdfTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'pdf')
-const isMindMapTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'mindmap')
-const isDiagramTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'diagram')
 const isPlainTextTab = computed(() => fileStore.effectiveEditorMode === 'plain')
 const isHtmlTab = computed(() => fileStore.isHtmlFile)
 const isHtmlPreviewOn = computed(() => isHtmlTab.value && fileStore.htmlPreviewActive)
+
+/**
+ * 当前标签该由哪个「格式编辑器」渲染。
+ *
+ * 图片 / PDF / 思维导图 / 图表都由注册表决定（插件可以覆盖），内核不再逐个写 `v-if`。
+ * 返回 `null` 时落到下面的纯文本 / 即时渲染 / 分屏三支——那是内核的文本编辑能力，
+ * 不属于任何格式。
+ */
+const resolvedEditor = computed(() => {
+  // 先读版本号建立响应式依赖：插件可能在 EditorPanel 挂载后才登记编辑器
+  void editorRegistryRevision()
+  return resolveEditor({
+    format: fileStore.activeTab?.fileInfo?.format ?? 'text',
+    fileName: fileStore.activeTab?.fileInfo?.name ?? '',
+    readOnly: false
+  })
+})
+
+/**
+ * 插件编辑器需要的 props。
+ *
+ * 只有注册表里带 `pluginId` 的条目才传，避免把 `plugin-id` / `tab-id` 这类
+ * 无意义的属性塞到内核组件的根元素上（单根组件会把未声明的 prop 当 attr 落到 DOM）。
+ */
+const editorProps = computed(() => {
+  const def = resolvedEditor.value
+  if (!def?.pluginId) return {}
+  return {
+    pluginId: def.pluginId,
+    tabId: fileStore.activeTabId ?? '',
+    capabilities: pluginCapabilities(def.pluginId)
+  }
+})
+
+/**
+ * 插件不可用时的占位信息；`null` 表示不该出占位页。
+ *
+ * 判据**不是**「解析不到编辑器」：`resolveEditor` 对 `.txt`、`.sh` 也返回 null，
+ * 那是正常回退到文本编辑器。只有「有插件认领这个格式，但它现在不可用」才算出问题。
+ */
+const unavailable = computed(() => {
+  if (resolvedEditor.value) return null
+  const tab = fileStore.activeTab
+  if (!tab?.fileInfo) return null
+
+  const fileName = tab.fileInfo.name
+  const owner = pluginStore.items.find((item) =>
+    item.formats.some((pattern) => {
+      const match = /^\*(\.[^*/\\{}[\]]+)$/.exec(pattern)
+      return match ? fileName.toLowerCase().endsWith(match[1]!.toLowerCase()) : false
+    })
+  )
+  if (!owner) return null
+
+  const reason: 'disabled' | 'missing' | 'error' =
+    owner.status === 'error' ? 'error' : owner.enabled ? 'missing' : 'disabled'
+
+  return {
+    fileName,
+    format: tab.fileInfo.format,
+    reason,
+    errorCode: owner.error?.code
+  }
+})
+
+/** 启用插件后重新打开当前文件（store 会按新的注册表重新解析） */
+async function enableOwnerAndOpen(): Promise<boolean> {
+  const tab = fileStore.activeTab
+  if (!tab?.fileInfo) return false
+  const fileName = tab.fileInfo.name
+  const owner = pluginStore.items.find((item) =>
+    item.formats.some((pattern) => fileName.toLowerCase().endsWith(pattern.replace(/^\*/, '').toLowerCase()))
+  )
+  if (!owner) return false
+  await pluginStore.setEnabled(owner.id, true)
+  return pluginStore.items.find((item) => item.id === owner.id)?.enabled === true
+}
 
 /**
  * Markdown 编辑工具栏的显示条件：有文档、不在工作台、且确实是 Markdown 文档。
@@ -185,30 +249,24 @@ function onPreviewScroll(ratio: number): void {
         />
       </button>
 
-      <!-- 图片文件：只读查看 -->
-      <ImageViewer
-        v-if="isImageTab"
-        :key="fileStore.activeTabId || 'image-viewer'"
+      <!-- 插件不可用：有插件认领这个格式，但它被停用/加载失败/没装 -->
+      <PluginUnavailable
+        v-if="!resolvedEditor && unavailable"
+        v-bind="unavailable"
+        :on-enable="enableOwnerAndOpen"
       />
 
-      <!-- 思维导图：独立编辑器（不走 Markdown 的源码/即时渲染/分屏体系） -->
-      <MindMapEditor
-        v-else-if="isMindMapTab"
-        :key="fileStore.activeTabId || 'mindmap-editor'"
+      <!-- 格式编辑器：按 format 从注册表解析（图片 / PDF / 思维导图 / 图表，插件亦可登记） -->
+      <component
+        :is="resolvedEditor.component"
+        v-else-if="resolvedEditor"
+        v-bind="editorProps"
+        :key="`${resolvedEditor.id}-${fileStore.activeTabId || 'new'}`"
       />
 
-      <!-- 图表（.drawio）：iframe 套自托管 draw.io，走 embed 协议 -->
-      <DiagramEditor
-        v-else-if="isDiagramTab"
-        :key="fileStore.activeTabId || 'diagram-editor'"
-      />
-
-      <!-- PDF 文件：只读查看 -->
-      <PdfViewer
-        v-else-if="isPdfTab"
-        :key="fileStore.activeTabId || 'pdf-viewer'"
-      />
-      <!-- HTML 文件预览态：浏览器式渲染（右上角按钮切换源码/预览） -->
+      <!-- HTML 文件预览态：浏览器式渲染（右上角按钮切换源码/预览）。
+           留在内核而非注册表：`.html` 的 format 与普通文本同为 markdown，
+           注册表无法把它与 `.md` 区分开，这是文本编辑器的一种预览态。 -->
       <HtmlPreview
         v-else-if="isHtmlPreviewOn"
         :key="`html-preview-${fileStore.activeTabId || 'html'}`"

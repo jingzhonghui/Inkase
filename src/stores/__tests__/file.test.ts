@@ -6,6 +6,7 @@ import type { MdxDocument } from '../../types/mdx'
 import { useFileStore } from '../file'
 import type { FileTreeNode } from '../file/types'
 import { requestDialog } from '../../utils/dialog'
+import { clearNotifications, notifications } from '../notification'
 import { cancelPrompt, promptState, submitPrompt } from '../../utils/prompt'
 
 vi.mock('../../utils/dialog', () => ({
@@ -61,6 +62,7 @@ describe('file store', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia())
+    clearNotifications()
     electronAPI = createMockElectronAPI()
     vi.stubGlobal('window', { electronAPI })
     const ls = new Map<string, string>()
@@ -184,7 +186,7 @@ describe('file store', () => {
         expect(await pending).toBe(false)
         expect(store.tabs).toHaveLength(0)
         expect(store.error).toBe('文件已存在')
-        expect(requestDialog).toHaveBeenCalled()
+        expect(notifications.items.some((item) => item.message.includes('失败'))).toBe(true)
       })
 
       it('新建思维导图同样先起名再落盘，预填名只选主干', async () => {
@@ -290,6 +292,30 @@ describe('file store', () => {
       expect(store.currentFile?.format).toBe('mdx')
       expect(store.currentFile?.modified).toBe(false)
       expect(store.isDirty).toBe(false)
+    })
+
+    it('carries the .mdx container asset map onto the tab', async () => {
+      const doc = makeDoc('Opened', 'content')
+      electronAPI.openFile.mockResolvedValue({
+        success: true,
+        data: {
+          document: doc,
+          filePath: 'C:/docs/opened.mdx',
+          format: 'mdx',
+          assetMap: { 'assets/images/a.png': 'C:/tmp/mdx-1/assets/images/a.png' },
+          assetRoot: 'C:/tmp/mdx-1'
+        }
+      })
+
+      const store = useFileStore()
+      await store.openFile('C:/docs/opened.mdx')
+
+      expect(store.tabs[0].mdxAssets).toEqual({
+        'assets/images/a.png': 'C:/tmp/mdx-1/assets/images/a.png'
+      })
+      expect(store.tabs[0].mdxAssetRoot).toBe('C:/tmp/mdx-1')
+      // 不能污染思维导图那套字段
+      expect(store.tabs[0].mindMapAssets).toBeUndefined()
     })
 
     it('reuses the existing tab for an already-open path', async () => {
@@ -1677,7 +1703,7 @@ describe('file store', () => {
       expect(await store.openFile('C:/a.mdx')).toBe(true)
       expect(await store.openFile('C:/b.mdx')).toBe(false)
       expect(store.tabs).toHaveLength(1)
-      expect(requestDialog).toHaveBeenCalled()
+      expect(notifications.items.some((item) => item.message === '已达标签上限')).toBe(true)
     })
 
     it('openFile activates an already-open tab even at the limit', async () => {
@@ -1700,9 +1726,9 @@ describe('file store', () => {
         data: { document: makeDoc('Doc', 'a'), filePath, format: 'mdx' }
       }))
       await store.openFile('C:/a.mdx')
-      requestDialog.mockClear()
+      clearNotifications()
       expect(await store.openFile('C:/b.mdx', { silentLimit: true })).toBe(false)
-      expect(requestDialog).not.toHaveBeenCalled()
+      expect(notifications.items).toHaveLength(0)
     })
 
     it('newFile refuses when at the limit', async () => {

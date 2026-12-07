@@ -53,6 +53,22 @@ export interface TabInfo {
    * 只对 format='mindmap' 有意义，关闭标签即失效。
    */
   mindMapAssets?: Record<string, string>
+  /**
+   * 思维导图容器的解压目录（绝对路径）。
+   *
+   * `mindMapAssets` 只能表示「包里已有哪些资源」；刚保存、还没插过任何东西的
+   * `.inkmind` 这张表是空的，只看它会以为文档没保存，从而拒绝插入第一张图片。
+   */
+  mindMapAssetRoot?: string
+  /**
+   * `.mdx` 容器的资源映射：包内路径 → 解压后的绝对路径。
+   *
+   * 与 `mindMapAssets` 同形，但 `.mdx` 的资产清单（`mdx.json`）由内核持有，
+   * 这里只供插件按包内路径读取（`asset.url` / `asset.list`）。
+   */
+  mdxAssets?: Record<string, string>
+  /** `.mdx` 容器的解压目录（绝对路径）；含义与 `mindMapAssetRoot` 相同 */
+  mdxAssetRoot?: string
   /** 上次阅读位置（切换标签页/编辑模式时保存、切回时恢复；关闭标签即丢弃） */
   savedEditorPosition?: {
     /** 滚动容器纵向偏移 */
@@ -76,17 +92,6 @@ export interface TabInfo {
     from: number
     /** 选区终点（文档偏移） */
     to: number
-  }
-  /**
-   * PDF 的阅读位置（只对 format='pdf' 有意义；关闭标签即丢弃）。
-   *
-   * PDF 查看器不走 `savedEditorPosition`：那里存的是 Markdown 偏移与行号锚点，
-   * 而 PDF 的定位单位是「页码」。更要紧的是查看器切标签时会被 `:key` 整体销毁重建
-   * （pdfjs 文档与画布占内存，不适合 keep-alive），页码作为组件内 ref 会随之归零。
-   */
-  pdfPosition?: {
-    /** 当前页码（1 基） */
-    page: number
   }
 }
 

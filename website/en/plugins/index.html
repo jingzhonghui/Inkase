@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plugin Development Guide | Inkase</title>
+<meta name="description" content="Build Inkase plugins with HTML, CSS and JavaScript: custom editors, window.inkase document and asset APIs, menus, status items, packaging and local .zip installation.">
+<meta name="keywords" content="Inkase plugin, plugin development, plugin.json, window.inkase, custom editor, Electron plugin, document workbench">
+<meta name="theme-color" id="themeColor" content="#08090c">
+<link rel="canonical" href="https://jingzhonghui.github.io/Inkase/en/plugins/">
+<link rel="alternate" hreflang="zh-CN" href="https://jingzhonghui.github.io/Inkase/plugins/">
+<link rel="alternate" hreflang="en" href="https://jingzhonghui.github.io/Inkase/en/plugins/">
+<link rel="alternate" hreflang="x-default" href="https://jingzhonghui.github.io/Inkase/plugins/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Inkase">
+<meta property="og:title" content="Plugin Development Guide | Inkase">
+<meta property="og:description" content="Bring a new file format into Inkase with HTML, CSS and JavaScript. Manifest, capabilities, window.inkase APIs, assets, menus, packaging and installation.">
+<meta property="og:url" content="https://jingzhonghui.github.io/Inkase/en/plugins/">
+<meta property="og:image" content="https://jingzhonghui.github.io/Inkase/assets/icon.png">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta name="twitter:card" content="summary">
+<link rel="icon" type="image/png" href="../../assets/icon.png">
+<script>
+/* Set the theme before first paint. Dark is the default. */
+(function () {
+  var d = document.documentElement;
+  var saved = null;
+  try { saved = localStorage.getItem('inkase-theme'); } catch (e) {}
+  if (saved !== 'light' && saved !== 'dark') saved = 'dark';
+  d.setAttribute('data-theme', saved);
+})();
+</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body class="docs-page">
+
+<a class="docs-skip" href="#overview">Skip to content</a>
+
+<header class="docs-header">
+  <a class="docs-brand" href="../">
+    <span class="docs-brand__mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 2.6S6.4 9.9 6.4 14a5.6 5.6 0 0 0 11.2 0C17.6 9.9 12 2.6 12 2.6Z"/></svg>
+    </span>
+    <span class="docs-brand__name">Inkase</span>
+    <span class="docs-brand__slash">/</span>
+    <span class="docs-brand__sub">Plugin development</span>
+  </a>
+  <button class="docs-menu-btn" id="docsMenuBtn" type="button" aria-controls="docsSidebar" aria-expanded="false">
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+    Contents
+  </button>
+  <span class="docs-header__spring"></span>
+  <nav class="docs-topnav" aria-label="Site">
+    <a class="docs-topnav__keep" href="../">Home</a>
+    <a class="docs-topnav__keep" href="https://github.com/jingzhonghui/Inkase" target="_blank" rel="noopener">GitHub</a>
+    <a href="../../plugins/" hreflang="zh-CN" lang="zh-CN">中文</a>
+    <button class="docs-theme" id="docsTheme" type="button" aria-pressed="false" aria-label="Toggle theme">
+      <svg class="docs-theme__sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="3.1"/><path d="M8 1.3v1.7M8 13v1.7M1.3 8h1.7M13 8h1.7M3.3 3.3l1.2 1.2M11.5 11.5l1.2 1.2M12.7 3.3l-1.2 1.2M4.5 11.5l-1.2 1.2"/></svg>
+      <svg class="docs-theme__moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M13.4 9.6A5.8 5.8 0 0 1 6.4 2.6a5.8 5.8 0 1 0 7 7Z"/></svg>
+      <span class="sr-only" id="docsThemeLabel">Switch to light theme</span>
+    </button>
+  </nav>
+</header>
+
+<aside class="docs-sidebar" id="docsSidebar" aria-label="Guide contents">
+  <nav class="docs-nav">
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">Start</span>
+      <a href="#overview">Overview</a>
+      <a href="#quickstart">Quick start</a>
+      <a href="#layout">Layout &amp; packaging</a>
+    </div>
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">Contract</span>
+      <a href="#manifest">plugin.json</a>
+      <a href="#capabilities">Capabilities</a>
+      <a href="#lifecycle">Lifecycle</a>
+    </div>
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">API</span>
+      <a href="#bridge">window.inkase</a>
+      <a href="#api">Host API</a>
+      <a href="#host-api">Host → plugin</a>
+      <a href="#assets">Assets</a>
+    </div>
+    <div class="docs-nav__group">
+      <span class="docs-nav__label">Integration</span>
+      <a href="#ui">Menus &amp; status</a>
+      <a href="#security">Security</a>
+      <a href="#debug">Debugging</a>
+      <a href="#publish">Publishing</a>
+    </div>
+  </nav>
+  <div class="docs-sidebar__note">
+    <b>Plugin API v1</b><br>
+    Built-in and third-party plugins share the same contract.
+  </div>
+</aside>
+<button class="docs-scrim" id="docsScrim" type="button" aria-label="Close contents" tabindex="-1"></button>
+
+<main class="docs-main" id="doc">
+  <div class="docs-content">
+
+    <div class="docs-hero">
+      <div class="docs-eyebrow">Plugin API v1</div>
+      <h1>Plugin Development Guide</h1>
+      <p class="docs-hero__lede">
+        Bring a new file format into Inkase with HTML, CSS and JavaScript. Plugins run in an
+        isolated sandbox and talk to the host through <code>window.inkase</code>: no absolute
+        paths, no direct disk writes, and no arbitrary external network access.
+      </p>
+      <div class="docs-meta">
+        <span>API v1</span>
+        <span>iframe sandbox</span>
+        <span>Local .zip install</span>
+      </div>
+    </div>
+
+    <article class="docs-prose">
+
+      <section id="overview">
+        <h2>Overview: what a plugin can do</h2>
+        <p>
+          A plugin is a <strong>custom editor</strong>. It claims a file extension, such as
+          <code>.pdf</code>, <code>.drawio</code> or <code>.inkmind</code>, and renders its own
+          interface in an isolated iframe. The three built-in plugins (<code>inkase.pdf</code>,
+          <code>inkase.drawio</code>, <code>inkase.mindmap</code>) use the same manifest, channel
+          and capability checks as third-party plugins.
+        </p>
+
+        <div class="docs-grid">
+          <div class="docs-card">
+            <div class="docs-card__title"><span>01</span>Custom editor</div>
+            <p>Claim a suffix with <code>contributes.customEditors</code>; the status bar shows <code>viewLabel</code> as the current view.</p>
+          </div>
+          <div class="docs-card">
+            <div class="docs-card__title"><span>02</span>Document access</div>
+            <p><code>document.read</code> returns a snapshot; <code>document.write</code> updates memory and marks the tab dirty. The kernel owns disk writes.</p>
+          </div>
+          <div class="docs-card">
+            <div class="docs-card__title"><span>03</span>Container assets</div>
+            <p>Read images and attachments inside <code>.mdx</code> / <code>.inkmind</code> through short-lived tokens; workspace paths stay hidden.</p>
+          </div>
+          <div class="docs-card">
+            <div class="docs-card__title"><span>04</span>Host UI</div>
+            <p>Context menus, status items, outline, toasts, zoom readings and image export are rendered by the host from data.</p>
+          </div>
+        </div>
+
+        <div class="docs-callout docs-callout--warn">
+          <div class="docs-callout__icon">!</div>
+          <div>
+            <p><strong>Not in v1:</strong> arbitrary HTTP requests, arbitrary path access, child processes, global shortcut registration, or a remote plugin marketplace.</p>
+            <p>Plugins cannot reach arbitrary external networks; they can only fetch their own same-origin resources (with <code>policy.connectSelf</code>) and host-issued asset URLs. To open a web page, hand an <code>http(s)</code> link to the system browser.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quickstart">
+        <h2>Quick start in five minutes</h2>
+        <p>
+          Build a minimal editable plugin: claim <code>*.hello</code>, load the document into a
+          <code>&lt;textarea&gt;</code>, and write changes back to the current tab.
+        </p>
+
+        <h3>1. Create the folder</h3>
+        <div class="docs-file-tree"><b>hello/</b>
+├── plugin.json
+├── index.html
+└── main.js</div>
+        <p>
+          The folder name must match the manifest <code>id</code>. This example uses the folder
+          <code>hello</code>, so the id is <code>hello</code>.
+        </p>
+
+        <h3>2. Write plugin.json</h3>
+        <pre><code>{
+  "id": "hello",
+  "name": "Hello Editor",
+  "version": "0.1.0",
+  "publisher": "your-name",
+  "description": "A minimal editable plugin",
+  "engines": { "inkase": "&gt;=0.4.0" },
+  "main": "index.html",
+  "activationEvents": ["onDocument:*.hello"],
+  "capabilities": ["document:read", "document:write", "ui:status"],
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "hello.editor",
+        "viewLabel": "Hello",
+        "selector": [{ "filenamePattern": "*.hello" }],
+        "priority": "default"
+      }
+    ]
+  }
+}</code></pre>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p>The <code>engines.inkase</code> in the example is the plugin's minimum supported version, not the current app version. Use the lowest version you actually support.</p>
+          </div>
+        </div>
+
+        <h3>3. Write index.html</h3>
+        <p>
+          The bridge script is injected only into the entry page. Inline
+          <code>&lt;script&gt;</code> is blocked by the plugin CSP, so logic must live in a
+          same-origin <code>main.js</code>.
+        </p>
+        <pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Hello Editor&lt;/title&gt;
+  &lt;style&gt;
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; background: #111827; color: #e5e7eb; }
+    textarea {
+      flex: 1; resize: none; border: 0; outline: none;
+      padding: 24px; background: transparent; color: inherit;
+      font: 15px/1.7 ui-monospace, Consolas, monospace;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;textarea id="editor" spellcheck="false" placeholder="Type here…"&gt;&lt;/textarea&gt;
+  &lt;script src="./main.js" defer&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+        <h3>4. Write main.js</h3>
+        <pre><code>const editor = document.getElementById('editor')
+let tabId = null
+let saving = false
+
+window.inkase.onActivate((params) =&gt; {
+  tabId = params.tabId
+  return { ready: true, apiVersion: 1 }
+})
+
+window.inkase.handle('document.open', (doc) =&gt; {
+  tabId = doc.tabId
+  editor.value = doc.content ?? ''
+})
+
+function notify(kind, message) {
+  window.inkase.request('ui.notify', { kind, message }).catch(() =&gt; {})
+}
+
+async function save() {
+  if (!tabId || saving) return
+  saving = true
+  try {
+    const snapshot = await window.inkase.request('document.read', { tabId })
+    const result = await window.inkase.request('document.write', {
+      tabId,
+      content: editor.value,
+      baseRevision: snapshot.revision,
+      contentHash: snapshot.contentHash
+    })
+    if (!result.ok) {
+      notify('warning', 'The document changed elsewhere. Reopen it.')
+    }
+  } catch (error) {
+    notify('error', 'Save failed: ' + (error.message || error.code || 'unknown error'))
+  } finally {
+    saving = false
+  }
+}
+
+let timer = 0
+editor.addEventListener('input', () =&gt; {
+  clearTimeout(timer)
+  timer = setTimeout(save, 400)
+})
+
+/* Called by the kernel before saving; flush pending debounced changes. */
+window.inkase.handle('document.flush', async () =&gt; {
+  clearTimeout(timer)
+  await save()
+})
+
+window.inkase.handle('document.close', () =&gt; {
+  clearTimeout(timer)
+  tabId = null
+})</code></pre>
+
+        <h3>5. Install and open</h3>
+        <div class="docs-steps">
+          <div class="docs-step">
+            <h4>Pack a .zip</h4>
+            <p>Zip the <code>hello/</code> folder. The archive may put <code>plugin.json</code> at its root, or contain one top-level directory.</p>
+          </div>
+          <div class="docs-step">
+            <h4>Install from Settings</h4>
+            <p>Open <strong>Settings → Plugins → Install plugin</strong> and choose the zip. The confirmation lists the plugin name, version, claimed suffixes and declared capabilities.</p>
+          </div>
+          <div class="docs-step">
+            <h4>Create a .hello file</h4>
+            <p>Create or open any <code>.hello</code> file in the workspace. Changes update the tab and mark it dirty; press <kbd>Ctrl</kbd>+<kbd>S</kbd> to write to disk.</p>
+          </div>
+        </div>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p>During development you can also drop the whole <code>hello/</code> folder into the user plugin directory and rescan from Settings → Plugins. No restart is needed.</p>
+          </div>
+        </div>
+
+        <h3>User plugin directory</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>OS</th><th>Path</th></tr></thead>
+            <tbody>
+              <tr><td>Windows</td><td><code>%APPDATA%\Inkase\plugins\hello\</code></td></tr>
+              <tr><td>macOS</td><td><code>~/Library/Application Support/Inkase/plugins/hello/</code></td></tr>
+              <tr><td>Linux</td><td><code>~/.config/Inkase/plugins/hello/</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="layout">
+        <h2>Layout &amp; packaging</h2>
+        <p>There are two valid archive layouts. Both require the entry file to be named <code>index.html</code>.</p>
+
+        <h3>Layout A: manifest at the archive root</h3>
+        <div class="docs-file-tree"><b>hello.zip</b>
+├── plugin.json
+├── index.html
+└── main.js</div>
+
+        <h3>Layout B: one top-level directory</h3>
+        <div class="docs-file-tree"><b>hello.zip</b>
+└── <b>hello/</b>
+    ├── plugin.json
+    ├── index.html
+    └── main.js</div>
+
+        <p>
+          If the archive root has <code>plugin.json</code>, that root wins. Otherwise there must be
+          exactly one top-level directory containing <code>plugin.json</code>.
+        </p>
+
+        <h3>Install limits</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Item</th><th>Limit</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td>Entries</td><td>4000</td><td>Counted from the zip before extraction</td></tr>
+              <tr><td>Extracted total</td><td>64 MiB</td><td>Declared and actual sizes are both checked</td></tr>
+              <tr><td>Single file</td><td>32 MiB</td><td>Larger files reject the install</td></tr>
+              <tr><td>Path depth</td><td>16 segments</td><td>Rejects <code>..</code>, absolute paths, drive letters, backslashes and NUL</td></tr>
+              <tr><td>File name length</td><td>200 chars</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Symlink entries are skipped. A user package cannot replace a built-in plugin id; installation returns <code>E_BUILTIN_ID</code>.</p>
+      </section>
+
+      <section id="manifest">
+        <h2>plugin.json reference</h2>
+        <p>The manifest is the only contract between the kernel and a plugin. An invalid manifest makes that one plugin unavailable; it never blocks app startup.</p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Field</th><th>Required</th><th>Rules</th></tr></thead>
+            <tbody>
+              <tr><td><code>id</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Like <code>acme.pdf</code>; matches <code>^[a-z0-9]+(\.[a-z0-9-]+)+$</code>; must equal the plugin folder name.</td></tr>
+              <tr><td><code>name</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Display name.</td></tr>
+              <tr><td><code>version</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Valid semver, e.g. <code>1.0.0</code>.</td></tr>
+              <tr><td><code>publisher</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Publisher identifier.</td></tr>
+              <tr><td><code>description</code></td><td><span class="docs-badge docs-badge--opt">optional</span></td><td>One-line description.</td></tr>
+              <tr><td><code>engines.inkase</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Only <code>&gt;=x.y.z</code> is supported.</td></tr>
+              <tr><td><code>main</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Relative path inside the plugin; local zip installs must use <code>index.html</code>.</td></tr>
+              <tr><td><code>activationEvents</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>String array, may be empty. In v1 it is validated and stored; activation is driven by <code>customEditors</code> suffix matching.</td></tr>
+              <tr><td><code>capabilities</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Capability array; unknown values return <code>E_CAPABILITY_UNKNOWN</code>.</td></tr>
+              <tr><td><code>policy</code></td><td><span class="docs-badge docs-badge--opt">optional</span></td><td>Only the boolean keys <code>connectSelf</code> / <code>wasm</code> / <code>frameSelf</code>.</td></tr>
+              <tr><td><code>contributes</code></td><td><span class="docs-badge docs-badge--req">required</span></td><td>Object, may be empty; <code>customEditors</code> is currently the effective contribution.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>customEditors</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+            <tbody>
+              <tr><td><code>id</code></td><td>Unique within the plugin; registered as <code>&lt;pluginId&gt;:&lt;editorId&gt;</code>.</td></tr>
+              <tr><td><code>viewLabel</code></td><td>Label shown in the status bar, such as <code>PDF</code>.</td></tr>
+              <tr><td><code>selector[].filenamePattern</code></td><td>Only <code>*.ext</code>. Patterns with paths, <code>{a,b}</code> or <code>**</code> are skipped.</td></tr>
+              <tr><td><code>priority</code></td><td><code>default</code> opens right away; <code>option</code> is an optional view. Avoid claiming the same suffix as another plugin.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>policy: opt-in CSP relaxations</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Key</th><th>Effect</th><th>When to use</th></tr></thead>
+            <tbody>
+              <tr><td><code>connectSelf</code></td><td>Adds <code>'self'</code> to <code>connect-src</code></td><td>The plugin needs to <code>fetch</code> its own JSON, fonts or wasm files.</td></tr>
+              <tr><td><code>wasm</code></td><td>Adds <code>'wasm-unsafe-eval'</code> to <code>script-src</code></td><td>Using WebAssembly, for example pdf.js.</td></tr>
+              <tr><td><code>frameSelf</code></td><td>Allows <code>'self'</code> in <code>frame-src</code></td><td>The plugin needs a same-origin child iframe, such as the draw.io webapp.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The base CSP is fixed and cannot be overridden by a plugin. Unknown <code>policy</code>
+          keys return <code>E_POLICY_UNKNOWN</code> and reject the plugin, so a typo never takes
+          effect silently.
+        </p>
+
+        <h3>Status of contributes.commands</h3>
+        <p>
+          <code>commands</code> is accepted by the manifest validator, but v1 does not yet register
+          it in the application menu or shortcut registry. Do not put essential actions only in
+          <code>contributes.commands</code>; use <code>menu.show</code> for menus and the plugin's
+          own keyboard handling for shortcuts.
+        </p>
+      </section>
+
+      <section id="capabilities">
+        <h2>Capabilities &amp; grants</h2>
+        <p>
+          A plugin declares what it needs in the manifest. The host checks the declaration before
+          every call and <strong>rejects undeclared capabilities without forwarding the request</strong>.
+        </p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Capability</th><th>Purpose</th><th>Built-in</th><th>Unverified</th></tr></thead>
+            <tbody>
+              <tr><td><code>document:read</code></td><td>Read current content, file name, format, revision</td><td>Allowed</td><td>No prompt</td></tr>
+              <tr><td><code>document:write</code></td><td>Write back to the current tab (memory + dirty)</td><td>Allowed</td><td>First use asks “always allow / deny”</td></tr>
+              <tr><td><code>asset:read</code></td><td>Read container assets, open attachments, get asset URLs</td><td>Allowed</td><td>No prompt</td></tr>
+              <tr><td><code>asset:write</code></td><td>Add/remove/save container images and attachments</td><td>Allowed</td><td>Ask each time</td></tr>
+              <tr><td><code>export:write</code></td><td>Export PNG / SVG</td><td>Allowed</td><td>Ask each time</td></tr>
+              <tr><td><code>state</code></td><td>Per-tab private state</td><td>Allowed</td><td>No prompt</td></tr>
+              <tr><td><code>ui:menu</code></td><td>Ask the host to render a context menu</td><td>Allowed</td><td>No prompt</td></tr>
+              <tr><td><code>ui:status</code></td><td>Status bar items and toasts</td><td>Allowed</td><td>No prompt</td></tr>
+              <tr><td><code>ui:outline</code></td><td>Sidebar outline (for example a PDF table of contents)</td><td>Allowed</td><td>No prompt</td></tr>
+              <tr><td><code>clipboard:write</code></td><td>Write the system clipboard</td><td>Allowed</td><td>Ask each time</td></tr>
+              <tr><td><code>network:external</code></td><td>Open a link in the system browser</td><td>Allowed</td><td>Ask each time</td></tr>
+              <tr><td><code>fs:user-pick</code></td><td>Show a system open/save dialog</td><td>Allowed</td><td>Ask each time</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          Built-in plugins ship with the installer and are granted on declaration. User-installed
+          plugins are <code>unverified</code>. Grant decisions are read on every call, so resetting
+          a grant takes effect immediately for open tabs. Because autosave calls
+          <code>document:write</code> frequently, it only offers “always allow / deny”, not “allow once”.
+        </p>
+      </section>
+
+      <section id="lifecycle">
+        <h2>Lifecycle</h2>
+        <p>After loading <code>inkase-plugin://&lt;id&gt;/index.html</code>, the host follows this sequence.</p>
+
+        <div class="docs-steps">
+          <div class="docs-step">
+            <h4>activate</h4>
+            <p>The iframe is loaded and the host sends <code>{ pluginId, tabId, apiVersion: 1 }</code>. The plugin must return <code>{ ready: true, apiVersion: 1 }</code> within five seconds.</p>
+          </div>
+          <div class="docs-step">
+            <h4>document.open</h4>
+            <p>After the handshake the host sends the current snapshot: <code>{ tabId, fileName, format, content, revision, contentHash, readOnly }</code>. Use it for the initial render; before writing, call <code>document.read</code> again for the latest revision / hash.</p>
+          </div>
+          <div class="docs-step">
+            <h4>Editing</h4>
+            <p>The plugin renders its own UI. Write back with <code>document.write</code>; keep reading position, theme and zoom in <code>state</code>.</p>
+          </div>
+          <div class="docs-step">
+            <h4>document.flush</h4>
+            <p>Called before the kernel saves. Flush debounced changes immediately. Plugins with autosave must implement it, or the last few keystrokes can be lost.</p>
+          </div>
+          <div class="docs-step">
+            <h4>document.close</h4>
+            <p>Called when the tab closes. Clear timers, observers and temporary DOM. Tab switches may rebuild the iframe; do not depend on the instance living forever.</p>
+          </div>
+        </div>
+
+        <pre><code>window.inkase.onActivate(() =&gt; ({ ready: true, apiVersion: 1 }))
+
+window.inkase.handle('document.open', (doc) =&gt; {
+  // Render doc.content; before writing, call document.read for the latest revision / hash
+})
+
+window.inkase.handle('document.flush', async () =&gt; {
+  await flushPendingChanges()
+})
+
+window.inkase.handle('document.close', () =&gt; {
+  clearTimers()
+})</code></pre>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p>Tab switches unload and rebuild the editor host, but tab-level state is kept by the host. Store reading position and zoom with <code>state.set</code>, then restore with <code>state.get</code>.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="bridge">
+        <h2>window.inkase</h2>
+        <p>
+          The bridge script is injected only into the entry <code>index.html</code>. It wraps the
+          <code>postMessage</code> frames in a Promise API; plugins do not need to validate the
+          message source themselves.
+        </p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><code>request(method, params?, timeoutMs?)</code></td><td>Call a host method; returns a Promise. Default timeout is 10s. For requests that wait on the user — menus, file asset pickers, export — pass <code>120000</code> as the third argument explicitly.</td></tr>
+              <tr><td><code>onActivate(fn)</code></td><td>Register the handshake handler. Called when the host sends <code>activate</code>; the return value becomes the handshake result.</td></tr>
+              <tr><td><code>handle(method, fn)</code></td><td>Register a host-callable method such as <code>document.open</code> or <code>document.flush</code>.</td></tr>
+              <tr><td><code>on(topic, fn)</code></td><td>Subscribe to messages; returns an unsubscribe function. v1 exposes no public host events; <code>inkase.ready</code> is an internal message from the bridge to the host, not a plugin subscription. The API is reserved; do not rely on unlisted topics.</td></tr>
+              <tr><td><code>registerCallback(fn)</code></td><td>Register a function as an id for cross-frame references. Rarely needed.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Errors are not Error objects</h3>
+        <p>
+          When the host rejects, the Promise's reject value is a plain object
+          <code>{ code, message }</code>, not an <code>Error</code>. Do not read only
+          <code>error.message</code>; it may be missing.
+        </p>
+        <pre><code>try {
+  await window.inkase.request('asset.url', { tabId, packPath: '__document__' })
+} catch (error) {
+  console.warn(error.code, error.message)
+}</code></pre>
+
+        <h3>Child pages</h3>
+        <p>
+          The bridge is not injected into child pages automatically. If needed, include the
+          reserved path explicitly:
+          <code>&lt;script src="/__inkase-bridge__.js"&gt;&lt;/script&gt;</code>.
+        </p>
+      </section>
+
+      <section id="api">
+        <h2>Host API reference</h2>
+        <p>
+          Call these methods with <code>window.inkase.request(method, params)</code>.
+          <code>tabId</code> may be omitted; if provided, it must be the current tab or the call
+          returns <code>E_PERMISSION</code>.
+        </p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Method</th><th>Params</th><th>Result</th><th>Capability</th></tr></thead>
+            <tbody>
+              <tr><td><code>document.read</code></td><td><code>{ tabId? }</code></td><td><code>{ content, revision, contentHash, fileName, format }</code></td><td><code>document:read</code></td></tr>
+              <tr><td><code>document.write</code></td><td><code>{ tabId?, content, baseRevision, contentHash }</code></td><td><code>{ ok: true, revision }</code> or <code>{ ok: false, code, currentRevision? }</code></td><td><code>document:write</code></td></tr>
+              <tr><td><code>document.setDirty</code></td><td><code>{ tabId?, dirty }</code></td><td><code>void</code> (currently an idempotent no-op; <code>document.write</code> already marks the tab dirty)</td><td><code>document:write</code></td></tr>
+              <tr><td><code>asset.url</code></td><td><code>{ tabId?, packPath }</code></td><td><code>{ url }</code>, an <code>inkase-asset://</code> URL</td><td><code>asset:read</code></td></tr>
+              <tr><td><code>asset.list</code></td><td><code>{ tabId?, kind?: 'image' | 'file' }</code></td><td><code>{ items: [{ src, name, kind }] }</code></td><td><code>asset:read</code></td></tr>
+              <tr><td><code>asset.add</code></td><td><code>{ tabId?, kind: 'image' | 'file' }</code></td><td><code>{ src, name, size, mime }</code> or <code>null</code></td><td><code>asset:write</code></td></tr>
+              <tr><td><code>asset.remove</code></td><td><code>{ tabId?, packPath }</code></td><td><code>void</code></td><td><code>asset:write</code></td></tr>
+              <tr><td><code>asset.saveAs</code></td><td><code>{ tabId?, packPath, suggestedName? }</code></td><td><code>{ canceled }</code></td><td><code>asset:write</code></td></tr>
+              <tr><td><code>asset.openExternal</code></td><td><code>{ tabId?, packPath }</code></td><td><code>void</code></td><td><code>asset:read</code></td></tr>
+              <tr><td><code>export.image</code></td><td><code>{ tabId?, dataUrl, format: 'png' | 'svg' }</code></td><td><code>void</code></td><td><code>export:write</code></td></tr>
+              <tr><td><code>state.get</code></td><td><code>{ tabId?, key }</code></td><td>Any value or <code>null</code></td><td><code>state</code></td></tr>
+              <tr><td><code>state.set</code></td><td><code>{ tabId?, key, value }</code></td><td><code>void</code></td><td><code>state</code></td></tr>
+              <tr><td><code>menu.show</code></td><td><code>{ tabId?, x, y, items }</code></td><td><code>{ id }</code> or <code>null</code></td><td><code>ui:menu</code></td></tr>
+              <tr><td><code>status.set</code></td><td><code>{ tabId?, items: [{ id, label, value }] }</code></td><td><code>void</code></td><td><code>ui:status</code></td></tr>
+              <tr><td><code>ui.notify</code></td><td><code>{ tabId?, kind, message, detail? }</code></td><td><code>void</code></td><td><code>ui:status</code></td></tr>
+              <tr><td><code>zoom.set</code></td><td><code>{ tabId?, scale }</code></td><td><code>void</code></td><td>none</td></tr>
+              <tr><td><code>outline.set</code></td><td><code>{ tabId?, items: [{ level, text, page }] }</code></td><td><code>void</code></td><td><code>ui:outline</code></td></tr>
+              <tr><td><code>outline.active</code></td><td><code>{ tabId?, page }</code></td><td><code>void</code></td><td><code>ui:outline</code></td></tr>
+              <tr><td><code>clipboard.writeText</code></td><td><code>{ text }</code></td><td><code>void</code></td><td><code>clipboard:write</code></td></tr>
+              <tr><td><code>shell.openExternal</code></td><td><code>{ url }</code></td><td><code>void</code></td><td><code>network:external</code></td></tr>
+              <tr><td><code>dialog.pickFile</code></td><td><code>{ mode: 'open' | 'save', filters?, suggestedName? }</code></td><td><code>{ token, name, size, mime }</code> or <code>null</code></td><td><code>fs:user-pick</code></td></tr>
+              <tr><td><code>log</code></td><td><code>{ level: 'info' | 'warn' | 'error', message }</code></td><td><code>void</code></td><td>none</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="docs-callout">
+          <div class="docs-callout__icon">i</div>
+          <div>
+            <p><code>baseRevision</code> and <code>contentHash</code> in <code>document.write</code> describe the <strong>current document before the write</strong>; take them from <code>document.read</code>. Do not pass the hash of the new content.</p>
+            <p><code>menu.show</code>, <code>dialog.pickFile</code>, <code>asset.add</code>, <code>asset.saveAs</code> and <code>export.image</code> can wait on the user. Pass <code>120000</code> as the third argument; the bridge defaults to 10s.</p>
+          </div>
+        </div>
+
+        <div class="docs-callout docs-callout--warn">
+          <div class="docs-callout__icon">!</div>
+          <div>
+            <p><code>asset.list</code> returns <code>src</code> (the pack path), <code>name</code> and <code>kind</code>; it does not return <code>packPath</code> or <code>size</code>. Pass <code>src</code> as the <code>packPath</code> to <code>asset.url</code> / <code>asset.remove</code> / <code>asset.saveAs</code>.</p>
+            <p><code>asset.saveAs</code> currently returns only whether the user canceled; it does not return the saved path.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="host-api">
+        <h2>Host → plugin</h2>
+        <p>These methods are called by the host. Register them with <code>window.inkase.handle(method, fn)</code>. If a handler is missing, the host receives <code>E_NOT_IMPLEMENTED</code>.</p>
+
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Method</th><th>Params</th><th>What the plugin should do</th></tr></thead>
+            <tbody>
+              <tr><td><code>activate</code></td><td><code>{ pluginId, tabId, apiVersion }</code></td><td>Return <code>{ ready: true, apiVersion: 1 }</code> within five seconds.</td></tr>
+              <tr><td><code>document.open</code></td><td><code>{ tabId, fileName, format, content, revision, contentHash, readOnly }</code></td><td>Render the content; before writing, call <code>document.read</code> for the latest revision / hash.</td></tr>
+              <tr><td><code>document.close</code></td><td><code>{ tabId }</code></td><td>Clear timers, observers and temporary state.</td></tr>
+              <tr><td><code>document.flush</code></td><td><code>{}</code></td><td>Flush debounced changes; called before save, with a 30s timeout.</td></tr>
+              <tr><td><code>document.gotoPage</code></td><td><code>{ page }</code></td><td>Optional. Jump to a page for paginated documents such as PDF.</td></tr>
+              <tr><td><code>document.setZoom</code></td><td><code>{ scale }</code></td><td>Optional. Apply a zoom requested by the status bar.</td></tr>
+              <tr><td><code>document.fitWidth</code></td><td><code>{}</code></td><td>Optional. Fit to width.</td></tr>
+              <tr><td><code>search.open</code></td><td><code>{ tabId }</code></td><td>Optional. Open the plugin's own search panel; the host ignores unsupported plugins.</td></tr>
+              <tr><td><code>export.image</code></td><td><code>{ tabId, format, mode: 'build' }</code></td><td>Optional. For menu export, return <code>{ dataUrl, format }</code> only; do not save it yourself.</td></tr>
+              <tr><td><code>document.externalChange</code></td><td><code>{ tabId, content, revision }</code></td><td>Reserved for reloading after an external change; the current version does not send it.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          The plugin's own save flow should use <code>document.read</code> /
+          <code>document.write</code>. <strong>Do not request <code>document.flush</code> from the
+          plugin side</strong>: it is a host → plugin method, and the host has no reverse handler.
+          A plugin call only gets <code>E_NOT_IMPLEMENTED</code>.
+        </p>
+      </section>
+
+      <section id="assets">
+        <h2>Assets &amp; files</h2>
+        <p>
+          Plugins never see absolute paths. For container documents (<code>.mdx</code> /
+          <code>.inkmind</code>), exchange a pack path for a short-lived URL. For single-file
+          documents such as PDF, use the magic path <code>__document__</code>.
+        </p>
+
+        <h3>Read the document itself</h3>
+        <pre><code>const { url } = await window.inkase.request('asset.url', {
+  tabId,
+  packPath: '__document__'
+})
+const response = await fetch(url)
+const bytes = await response.arrayBuffer()</code></pre>
+
+        <h3>Read container assets</h3>
+        <pre><code>const { items } = await window.inkase.request('asset.list', {
+  tabId,
+  kind: 'image'
+})
+
+for (const item of items) {
+  const { url } = await window.inkase.request('asset.url', {
+    tabId,
+    packPath: item.src
+  })
+  const img = new Image()
+  img.src = url
+}</code></pre>
+
+        <h3>Add a container asset</h3>
+        <pre><code>const picked = await window.inkase.request('asset.add', {
+  tabId,
+  kind: 'image'
+}, 120000)
+if (picked) {
+  // { src, name, size, mime }
+  console.log(picked.src)
+}</code></pre>
+
+        <h3>Asset rules</h3>
+        <ul>
+          <li>URLs look like <code>inkase-asset://&lt;token&gt;/&lt;packPath&gt;</code>. The token lives about 10 minutes; call <code>asset.url</code> again after it expires.</li>
+          <li>Container roots allow <code>['*']</code>; single-file roots allow only that file. A plugin can never enumerate the workspace.</li>
+          <li>Calling <code>asset.add</code> / <code>asset.url</code> on an unsaved container returns <code>E_NOT_SAVED</code>. Save first.</li>
+          <li><code>asset.list</code> on a single-file document returns <code>E_NOT_IMPLEMENTED</code>.</li>
+          <li>The <code>token</code> from <code>dialog.pickFile</code> is itself a loadable <code>inkase-asset://</code> URL for <code>fetch</code> / <code>img.src</code>; it is not a file path. Its <code>size</code> / <code>mime</code> are placeholders today.</li>
+          <li><code>dialog.pickFile</code> with <code>mode: 'save'</code> also returns only a token. Plugins have no arbitrary path write access. Use <code>export.image</code> for images and <code>asset.saveAs</code> for container assets.</li>
+        </ul>
+      </section>
+
+      <section id="ui">
+        <h2>Menus, status bar and notifications</h2>
+        <p>Plugins submit data; the host draws it. Coordinates use the plugin iframe's <code>clientX</code> / <code>clientY</code>; the host adds the iframe offset.</p>
+
+        <h3>Context menu</h3>
+        <pre><code>const selected = await window.inkase.request('menu.show', {
+  tabId,
+  x: event.clientX,
+  y: event.clientY,
+  items: [
+    { id: 'copy', label: 'Copy', hint: 'Ctrl+C' },
+    { separator: true },
+    {
+      id: 'color',
+      label: 'Branch color',
+      swatches: [
+        { id: 'color:red', color: '#ef4444' },
+        { id: 'color:blue', color: '#3b82f6' }
+      ],
+      autoId: 'color:auto',
+      active: 'color:blue'
+    }
+  ]
+}, 120000)
+
+if (selected) {
+  console.log(selected.id)
+}</code></pre>
+
+        <p>
+          A menu is capped at 200 items, 3 levels, 200 characters per label and 20 swatches.
+          Excess is truncated rather than rejected; an empty menu returns <code>null</code> and
+          no empty popup is shown. The selected id must be a real enabled leaf; forged ids are
+          treated as cancel.
+        </p>
+
+        <h3>Status bar and notifications</h3>
+        <pre><code>await window.inkase.request('status.set', {
+  tabId,
+  items: [
+    { id: 'page', label: 'Page', value: '3 / 12' },
+    { id: 'zoom', label: 'Zoom', value: '120%' }
+  ]
+})
+
+await window.inkase.request('ui.notify', {
+  kind: 'warning',
+  message: 'Asset not saved',
+  detail: 'Save the document before inserting an image'
+})</code></pre>
+
+        <p>
+          <code>ui.notify</code> supports <code>info</code> / <code>success</code> /
+          <code>warning</code> / <code>error</code>. Do not draw a permanent error bar inside the
+          plugin; informative messages go through host toasts.
+        </p>
+
+        <h3>Outline and zoom</h3>
+        <pre><code>await window.inkase.request('outline.set', {
+  tabId,
+  items: [
+    { level: 1, text: 'Chapter 1', page: 1 },
+    { level: 2, text: 'Background', page: 2 }
+  ]
+})
+
+await window.inkase.request('outline.active', { tabId, page: 2 })
+await window.inkase.request('zoom.set', { tabId, scale: 1.2 })</code></pre>
+      </section>
+
+      <section id="security">
+        <h2>Security &amp; limits</h2>
+        <p>
+          Plugins run in an iframe on a separate origin, cross-origin from the host. The host
+          builds the CSP from the manifest <code>policy</code> and sends it as a fixed response
+          header; plugins cannot override it.
+        </p>
+        <pre><code>default-src 'none';
+script-src 'self';
+style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob: inkase-asset:;
+font-src 'self';
+media-src 'self' inkase-asset:;
+worker-src 'self';
+connect-src inkase-asset:;
+object-src 'none';
+frame-src 'none';
+base-uri 'none';
+form-action 'none'</code></pre>
+
+        <ul>
+          <li><strong>No inline scripts:</strong> <code>script-src</code> has no <code>'unsafe-inline'</code>. Entry and child pages must use external JS files.</li>
+          <li><strong>No eval:</strong> there is no <code>'unsafe-eval'</code> either. Declare <code>policy.wasm</code> if you need WebAssembly.</li>
+          <li><strong>No arbitrary network:</strong> <code>connect-src</code> only has <code>inkase-asset:</code>, optionally plus <code>'self'</code>. External links go through <code>shell.openExternal</code>, which accepts only <code>http(s)</code>.</li>
+          <li><strong>No arbitrary paths:</strong> assets are read through tokens; file selection returns a token, not an absolute path.</li>
+          <li><strong>No direct disk writes:</strong> <code>document.write</code> only updates memory and marks dirty; the kernel owns saving.</li>
+          <li><strong>No silent conflict overwrite:</strong> if <code>baseRevision</code> or <code>contentHash</code> does not match, the call returns <code>E_CONFLICT</code>; read again.</li>
+        </ul>
+
+        <div class="docs-callout docs-callout--warn">
+          <div class="docs-callout__icon">!</div>
+          <div>
+            <p>Content, menu items, status items and log messages submitted by a plugin are data. Do not inject them into the host DOM; the host renders them, it does not execute strings from plugins.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="debug">
+        <h2>Debugging &amp; errors</h2>
+        <p>
+          Settings → Plugins shows each plugin's status, version, publisher, claimed suffixes,
+          declared capabilities and error code. A bad manifest marks that row red; fix it and
+          rescan without restarting.
+        </p>
+
+        <h3>Common error codes</h3>
+        <div class="docs-table-scroll">
+          <table>
+            <thead><tr><th>Code</th><th>Meaning / handling</th></tr></thead>
+            <tbody>
+              <tr><td><code>E_PERMISSION</code></td><td>Undeclared capability, or a request for another tab. Check <code>capabilities</code> and <code>tabId</code>.</td></tr>
+              <tr><td><code>E_TIMEOUT</code></td><td>The peer timed out. For requests that wait on the user, pass <code>120000</code>; host → plugin <code>document.open</code> / <code>document.flush</code> each have a 30s timeout.</td></tr>
+              <tr><td><code>E_CONFLICT</code></td><td>The document changed elsewhere. Call <code>document.read</code> again and retry.</td></tr>
+              <tr><td><code>E_NO_TAB</code></td><td>The tab is already closed; ignore the operation.</td></tr>
+              <tr><td><code>E_NOT_IMPLEMENTED</code></td><td>The method is missing or the direction is wrong (for example a plugin calling <code>document.flush</code>).</td></tr>
+              <tr><td><code>E_ASSET_FORBIDDEN</code></td><td>Path escape, expired token, or a path outside the allow list.</td></tr>
+              <tr><td><code>E_NOT_SAVED</code></td><td>The container is unsaved. Save before adding assets.</td></tr>
+              <tr><td><code>E_BAD_REQUEST</code></td><td>Malformed params, such as an export that does not start with <code>data:image/</code>.</td></tr>
+              <tr><td><code>E_PLUGIN_DISPOSED</code></td><td>The channel was disposed, usually after a tab switch or plugin unload.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Logging and audit</h3>
+        <pre><code>window.inkase.request('log', {
+  level: 'info',
+  message: 'Opening document: ' + doc.fileName
+})</code></pre>
+        <p>
+          Installation, uninstall, grant decisions, permission denials, asset 403s and plugin load
+          errors are written to <code>%APPDATA%\Inkase\logs\plugin-audit.jsonl</code>
+          (<code>userData/logs/</code> on other platforms). Ordinary reads are not logged.
+        </p>
+
+        <h3>Plugin stuck on “loading”</h3>
+        <ul>
+          <li>Did the handshake finish within five seconds, and did <code>onActivate</code> return <code>{ ready: true, apiVersion: 1 }</code>?</li>
+          <li>Is an inline <code>&lt;script&gt;</code> blocked by CSP, preventing the bridge from running?</li>
+          <li>Is the entry <code>index.html</code>? Did a child page include the bridge script itself?</li>
+          <li>Does the manifest <code>id</code> match the folder name?</li>
+        </ul>
+      </section>
+
+      <section id="publish">
+        <h2>Publishing &amp; installation</h2>
+        <p>
+          v1 only supports local <code>.zip</code> installation; there is no remote marketplace.
+          Installation is two-phase: preflight and extract to a staging directory, then write to
+          the plugin directory only after the user confirms the name, version, publisher,
+          capabilities and claimed suffixes.
+        </p>
+        <ul>
+          <li>Installing or upgrading the same id replaces the old directory and <strong>clears all grants for that plugin</strong>. An upgrade may change capabilities, so old grants are not inherited.</li>
+          <li>Close tabs that use the plugin before upgrading. The renderer gates on open tabs first and never silently closes a tab that may have unsaved content.</li>
+          <li>Only user-installed plugins can be uninstalled; built-in plugins cannot.</li>
+          <li>A user package cannot replace a built-in id; installation returns <code>E_BUILTIN_ID</code>.</li>
+          <li>Installation never executes plugin code; it only reads the manifest and checks that the entry file exists.</li>
+        </ul>
+
+        <div class="docs-callout docs-callout--ok">
+          <div class="docs-callout__icon">✓</div>
+          <div>
+            <p>Before publishing, verify three things: a new file renders, edits save to disk, and closing and reopening keeps the content.</p>
+          </div>
+        </div>
+      </section>
+
+      <footer class="docs-footer">
+        <p>
+          The implementation is the source of truth; if this page disagrees with behavior, trust the
+          <a href="https://github.com/jingzhonghui/Inkase" target="_blank" rel="noopener">repository</a>.
+        </p>
+        <p><a href="../">Back to the website</a> · <a href="../../plugins/" hreflang="zh-CN" lang="zh-CN">中文版</a></p>
+      </footer>
+
+    </article>
+  </div>
+</main>
+
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

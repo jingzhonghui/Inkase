@@ -151,6 +151,59 @@ export function applyTaskListRule(md: MarkdownIt): void {
 }
 
 /**
+ * 行内 HTML `<img>` 标签。
+ *
+ * IR 的 markdown-it 用 `html: false`（其它 HTML 一律按字面文本处理），但图片是
+ * 例外：源码/分屏预览能显示 `<img src="..." width="...">`，IR 里也必须能看到图。
+ * 这里只识别 img 标签本身，不打开 HTML 解析，避免把任意 HTML 带进 ProseMirror。
+ */
+const HTML_IMG_TAG_RE = /^<img(?=[\s/>])((?:"[^"]*"|'[^']*'|[^>"'])*)>/i
+const HTML_ATTR_RE =
+  /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g
+
+/** 解析 `<img ...>` 的属性与标签长度；不是合法 img 标签时返回 null */
+function parseHtmlImage(source: string): { attrs: Record<string, string>; length: number } | null {
+  const tag = HTML_IMG_TAG_RE.exec(source)
+  if (!tag) return null
+
+  const attrs: Record<string, string> = {}
+  HTML_ATTR_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = HTML_ATTR_RE.exec(tag[1])) !== null) {
+    const name = match[1].toLowerCase()
+    const value = match[2] ?? match[3] ?? match[4] ?? ''
+    attrs[name] = decodeHtmlAttribute(value)
+  }
+  return { attrs, length: tag[0].length }
+}
+
+/** HTML 属性值里最常见的实体还原（保证 src 里的 `&` 往返不被改写） */
+function decodeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+}
+
+/** 序列化成 HTML 属性时做最小转义 */
+function escapeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/** `width="300"` / `width="300px"` → 300；其它写法返回 null */
+function parseImageWidth(value: string | null): number | null {
+  if (!value) return null
+  const match = /^\s*(\d+)(?:px)?\s*$/i.exec(value)
+  return match ? parseInt(match[1], 10) : null
+}
+
+/**
  * 创建 MarkdownIt 实例
  */
 function createMarkdownIt(): MarkdownIt {
@@ -168,6 +221,23 @@ function createMarkdownIt(): MarkdownIt {
   md.inline.ruler.disable('linkify')
   applyAdjacentOrderedListSplit(md)
   applyTaskListRule(md)
+
+  // 行内 HTML 图片：`<img src="..." width="300" />`
+  // 只生成 image 节点，不启用整体 HTML 解析；代码块/行内代码在更早的规则里已被消费。
+  md.inline.ruler.before('html_inline', 'html_image', (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x3c /* < */) return false
+    const parsed = parseHtmlImage(state.src.slice(state.pos))
+    if (!parsed || !parsed.attrs.src) return false
+    if (silent) return true
+
+    const token = state.push('html_image', 'img', 0)
+    token.attrSet('src', parsed.attrs.src)
+    if (parsed.attrs.alt != null) token.attrSet('alt', parsed.attrs.alt)
+    if (parsed.attrs.title != null) token.attrSet('title', parsed.attrs.title)
+    if (parsed.attrs.width != null) token.attrSet('width', parsed.attrs.width)
+    state.pos += parsed.length
+    return true
+  })
 
   // 下划线 <u>...</u>（Markdown 无原生下划线语法，沿用 HTML 标签与预览保持一致）
   md.inline.ruler.before('html_inline', 'underline', (state, silent) => {
@@ -329,6 +399,17 @@ function createTokens(_schema: Schema): Record<string, any> {
       })
     },
 
+    // 行内 HTML 图片 `<img src="..." width="300" />`
+    html_image: {
+      node: 'image',
+      getAttrs: (tok: Token) => ({
+        src: decodeLinkTarget(getAttr(tok, 'src') || ''),
+        alt: getAttr(tok, 'alt') || '',
+        title: getAttr(tok, 'title') || '',
+        width: parseImageWidth(getAttr(tok, 'width'))
+      })
+    },
+
     // 表格 - 使用 ignore 跳过 tbody/thead
     // handler 名用基名，prosemirror-markdown 自动加 _open/_close 后缀
     table: { block: 'table' },
@@ -487,6 +568,21 @@ function createMarkdownSerializer(_schema: Schema): MarkdownSerializer {
     },
 
     image(state, node) {
+      // 带 width 的图片来自 HTML `<img>`；改写成 Markdown 语法会丢宽度，
+      // 所以原样写回 HTML 标签，保证打开→保存的往返不改变文件。
+      if (node.attrs.width) {
+        const attrs = [`src="${escapeHtmlAttribute((node.attrs.src as string) || '')}"`]
+        if (node.attrs.alt) {
+          attrs.push(`alt="${escapeHtmlAttribute(node.attrs.alt as string)}"`)
+        }
+        if (node.attrs.title) {
+          attrs.push(`title="${escapeHtmlAttribute(node.attrs.title as string)}"`)
+        }
+        attrs.push(`width="${escapeHtmlAttribute(String(node.attrs.width))}"`)
+        state.write(`<img ${attrs.join(' ')} />`)
+        return
+      }
+
       state.write(
         '![' +
           state.esc((node.attrs.alt as string) || '') +

@@ -231,6 +231,50 @@ describe('Markdown ↔ ProseMirror conversion', () => {
     expect(serializeMarkdown(parseMarkdown(content))).toBe(content)
   })
 
+  it('parses an inline HTML <img> into an image node with width', () => {
+    const source = '<img src="xx.assets/image-2.png" width="300" />'
+    const doc = parseMarkdown(source)
+
+    const images: Array<Record<string, unknown>> = []
+    doc.descendants((node) => {
+      if (node.type.name === 'image') images.push(node.attrs as Record<string, unknown>)
+    })
+
+    expect(images).toHaveLength(1)
+    expect(images[0]).toMatchObject({
+      src: 'xx.assets/image-2.png',
+      width: 300
+    })
+  })
+
+  it('round-trips an inline HTML <img> with width', () => {
+    const source = '<img src="xx.assets/image-2.png" width="300" />'
+    expect(serializeMarkdown(parseMarkdown(source))).toBe(source)
+  })
+
+  it('parses alt/title and single-quoted HTML img attributes', () => {
+    const source = "<img src='a.png' alt='图' title='标题' width='120'>"
+    const doc = parseMarkdown(source)
+
+    const images: Array<Record<string, unknown>> = []
+    doc.descendants((node) => {
+      if (node.type.name === 'image') images.push(node.attrs as Record<string, unknown>)
+    })
+
+    expect(images).toHaveLength(1)
+    expect(images[0]).toMatchObject({ src: 'a.png', alt: '图', title: '标题', width: 120 })
+    expect(serializeMarkdown(doc)).toBe('<img src="a.png" alt="图" title="标题" width="120" />')
+  })
+
+  it('does not turn an img tag inside a code span into an image node', () => {
+    const doc = parseMarkdown('`<img src="a.png" width="300" />`')
+    let images = 0
+    doc.descendants((node) => {
+      if (node.type.name === 'image') images++
+    })
+    expect(images).toBe(0)
+  })
+
   it('parses GFM table column alignment into cell attrs', () => {
     const content = '| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |'
     const doc = parseMarkdown(content)

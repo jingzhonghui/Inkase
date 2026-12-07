@@ -177,8 +177,13 @@ export function useListboxMenu(config: ListboxMenuConfig): ListboxMenu {
     close()
   }
 
-  function onViewportChange(): void {
-    if (open.value) close()
+  function onViewportChange(event: Event): void {
+    if (!open.value) return
+    // 菜单自己的滚动要放过：`scroll` 不冒泡，但 capture 阶段会在 window 上收到。
+    // 典型触发是选中项不在可视区时 `scrollIntoView` 滚动菜单自身——不区分的话
+    // 菜单会在打开瞬间被自己的滚动关掉（表现为「点开选不了」）。
+    if (event.target instanceof Node && menuRef.value?.contains(event.target)) return
+    close()
   }
 
   onMounted(() => {

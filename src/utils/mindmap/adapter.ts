@@ -37,8 +37,8 @@ import {
 import type { MindMapIcon } from '../../types/mindmap'
 
 /** 图片缺省显示尺寸（文件里没写 width/height 时用） */
-const DEFAULT_IMAGE_WIDTH = 200
-const DEFAULT_IMAGE_HEIGHT = 140
+export const DEFAULT_IMAGE_WIDTH = 200
+export const DEFAULT_IMAGE_HEIGHT = 140
 
 /**
  * 渲染层节点上挂的自定义元数据键。
@@ -234,10 +234,21 @@ function attachmentsFromElixir(node: NodeObj): NonNullable<MindMapNode['attachme
 /** 从渲染层节点取回图片：优先用 metadata 里保留的原始相对路径 */
 function imageFromElixir(node: NodeObj): MindMapNode['image'] {
   const raw = node.image
-  if (!raw || typeof raw.url !== 'string') return undefined
   const meta = node.metadata as Record<string, unknown> | undefined
   const stored = meta?.[MINDMAP_IMAGE_META_KEY]
-  const src = typeof stored === 'string' && stored.trim() !== '' ? stored.trim() : raw.url.trim()
+  /*
+   * src 优先取 metadata 里的原始相对路径。
+   *
+   * 只认 `raw.url` 是不够的：插件侧曾经只写 metadata、没写 `image`，那样
+   * 「画布上看得到图、保存一次就没了」。metadata 里有合法路径就说明这张图
+   * 确实属于这个节点，尺寸缺失时按缺省值补，不该整条丢掉。
+   */
+  const storedSrc = typeof stored === 'string' ? stored.trim() : ''
+  if (!raw || typeof raw.url !== 'string') {
+    if (storedSrc === '') return undefined
+    return { src: storedSrc }
+  }
+  const src = storedSrc !== '' ? storedSrc : raw.url.trim()
   if (src === '') return undefined
   const image: NonNullable<MindMapNode['image']> = { src }
   if (typeof raw.width === 'number' && Number.isFinite(raw.width)) {

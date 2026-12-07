@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAiStore } from '../../stores/ai'
+import { notifyError } from '../../stores/notification'
 import AiComposer from './AiComposer.vue'
 import AiMessageList from './AiMessageList.vue'
 import AiConversationSidebar from './AiConversationSidebar.vue'
@@ -15,6 +16,20 @@ const props = defineProps<{ ready: boolean }>()
 const emit = defineEmits<{ openSettings: [] }>()
 
 const composerRef = ref<InstanceType<typeof AiComposer> | null>(null)
+
+// store 里的操作类错误（取消运行 / 保存或加载会话 / 提交审批…）统一走全局 Toast，
+// 面板里不再另画一行常驻红字。权限与模型的切换失败留在输入框下方（见 permissionError /
+// modelError），那条反馈与控件是绑在一起的，塞进浮层反而看不出是哪一项失败了。
+watch(
+  () => store.error,
+  (message) => {
+    if (!message) return
+    notifyError(message)
+    store.error = null
+  },
+  // 面板收起期间攒下的错误，重新挂载时也要补报，不能因为 Watcher 晚了就吞掉
+  { immediate: true }
+)
 
 function handleRecall(messageId: string): void {
   const content = store.recallMessage(messageId)
@@ -149,13 +164,6 @@ async function changeModel(next: string): Promise<void> {
         :running="store.running"
         @recall="handleRecall"
       />
-      <p
-        v-if="store.error"
-        class="error"
-        role="alert"
-      >
-        {{ store.error }}
-      </p>
       <div class="composer-wrap">
         <!-- 权限模式与模型都是输入框的一部分（住在输入框底栏），不是另起一条控件栏 -->
         <AiComposer
@@ -185,7 +193,7 @@ async function changeModel(next: string): Promise<void> {
 </template>
 
 <style scoped>
-.ai-panel { display: flex; flex: 1; min-width: 0; min-height: 0; background: var(--color-bg-primary); color: var(--color-text); }.workbench { display: flex; width: 100%; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }.panel-header { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 16px; border-bottom: 1px solid var(--color-border); }.panel-header div { display: flex; align-items: center; gap: 9px; }.panel-header strong { font-size: var(--ui-font-size); }.panel-header span { color: var(--color-text-tertiary); font-size: calc(var(--ui-font-size) - 3px); }.panel-header span.ready { color: var(--color-primary); }.panel-header button { padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--color-text-secondary); cursor: pointer; }.panel-header button:hover:not(:disabled) { background: var(--color-bg-secondary); }.panel-header button:disabled { cursor: not-allowed; opacity: .45; }.composer-wrap { padding: 8px clamp(18px, 5vw, 64px) 18px; }.error { max-width: 780px; margin: 0 auto 5px; padding: 0 clamp(18px, 5vw, 64px); color: var(--color-error, #ef4444); font-size: calc(var(--ui-font-size) - 1px); }
+.ai-panel { display: flex; flex: 1; min-width: 0; min-height: 0; background: var(--color-bg-primary); color: var(--color-text); }.workbench { display: flex; width: 100%; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }.panel-header { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 16px; border-bottom: 1px solid var(--color-border); }.panel-header div { display: flex; align-items: center; gap: 9px; }.panel-header strong { font-size: var(--ui-font-size); }.panel-header span { color: var(--color-text-tertiary); font-size: calc(var(--ui-font-size) - 3px); }.panel-header span.ready { color: var(--color-primary); }.panel-header button { padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--color-text-secondary); cursor: pointer; }.panel-header button:hover:not(:disabled) { background: var(--color-bg-secondary); }.panel-header button:disabled { cursor: not-allowed; opacity: .45; }.composer-wrap { padding: 8px clamp(18px, 5vw, 64px) 18px; }
 
 /* 权限 / 模型切换失败的提示留在输入框外：控件本身太小，塞不进错误信息 */
 .composer-error { max-width: 780px; margin: 6px auto 0; padding: 0 4px; color: var(--color-error, #ef4444); font-size: calc(var(--ui-font-size) - 2px); }

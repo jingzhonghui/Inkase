@@ -89,6 +89,38 @@ function readImageFile(fullPath: string): {
   }
 }
 
+/**
+ * 收集 `.mdx` 解压目录里 `assets/` 下的文件，返回「包内路径 → 绝对路径」。
+ *
+ * 插件只认包内路径，绝对路径留在宿主。只收 `assets/` 前缀：
+ * `mdx.json` 与 `content.md` 是容器元数据/正文，不属于可读资产。
+ * 用磁盘实际内容而不是 `mdx.json` 的 `assets` 元数据，避免元数据与文件
+ * 不一致时向插件列出并不存在的条目。
+ */
+function collectContainerAssetMap(tempDir: string): Record<string, string> {
+  const result: Record<string, string> = {}
+  const assetsRoot = path.join(tempDir, 'assets')
+  if (!fs.existsSync(assetsRoot)) return result
+
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const absolute = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(absolute)
+        continue
+      }
+      // 符号链接不算资产：避免经由链接读到临时目录之外
+      if (!entry.isFile()) continue
+      const segments = path.relative(tempDir, absolute).split(path.sep)
+      if (segments[0] !== 'assets' || segments.includes('..')) continue
+      result[segments.join('/')] = absolute
+    }
+  }
+
+  walk(assetsRoot)
+  return result
+}
+
 function registerTempDir(filePath: string, tempDir: string): void {
   tempDirsByFile.set(normalizeFilePath(filePath), tempDir)
 }
@@ -213,7 +245,17 @@ export function registerMdxHandlers(): void {
 
         return {
           success: true,
-          data: { document, filePath: targetPath, format: 'mdx', isNew: false, largeFileWarning }
+          data: {
+            document,
+            filePath: targetPath,
+            format: 'mdx',
+            isNew: false,
+            largeFileWarning,
+            // 容器资产：包里图片/附件的落点，插件据此按包内路径读取
+            assetMap: collectContainerAssetMap(tempDir),
+            // 解压目录：assetMap 为空（还没有资源）时也要能判断「已保存」
+            assetRoot: tempDir
+          }
         }
       }
 
@@ -264,7 +306,9 @@ export function registerMdxHandlers(): void {
             isNew: false,
             largeFileWarning,
             // 包里图片/附件的落点，渲染层据此拼可加载 URL
-            assetMap: archive.assetMap
+            assetMap: archive.assetMap,
+            // 解压目录：assetMap 为空（还没插过资源）时也要能插入第一张图
+            assetRoot: archive.tempDir
           }
         }
       }
@@ -539,7 +583,7 @@ export function registerMdxHandlers(): void {
           }
           registerTempDir(targetPath, tempDir)
           if (addToRecent) addRecent(targetPath)
-          return { success: true, data: targetPath, assetMap }
+          return { success: true, data: targetPath, assetMap, assetRoot: tempDir }
         }
 
         const saveResult = await saveMdx(targetPath, document, assetsData)

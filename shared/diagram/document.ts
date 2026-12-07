@@ -4,8 +4,7 @@
  * 为什么单独抽一层：
  * - 主进程打开/保存文件、渲染层判断格式、AI 只读解析、搜索索引，都要认同一个扩展名；
  * - `mxfile` 的页结构（`<diagram>` + 可选压缩载荷）是纯字符串问题，不需要 Electron；
- * - 压缩/解压要用 `node:zlib`，只在主进程可用，单独放在
- *   `electron/diagram/mxfile-codec.ts`，这一层保持零依赖、可单测。
+ *   压缩/解压要用 `node:zlib`，属于主进程能力，这一层保持零依赖、可单测。
  */
 
 /** 文件格式标识（与 `src/types/mdx.ts` 的 DocumentFormat 对齐） */

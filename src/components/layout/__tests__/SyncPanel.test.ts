@@ -6,6 +6,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import SyncPanel from '../SyncPanel.vue'
 import { useSyncStore } from '../../../stores/sync'
+import { clearNotifications, notifications } from '../../../stores/notification'
 
 function createMockElectronAPI(overrides: Record<string, unknown> = {}) {
   return {
@@ -49,6 +50,7 @@ describe('SyncPanel', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.clearAllMocks()
+    clearNotifications()
   })
 
   it('renders unconfigured guide when not configured', async () => {
@@ -108,29 +110,22 @@ describe('SyncPanel', () => {
     expect(wrapper.text()).toContain('推送')
   })
 
-  it('surfaces action error when pull fails', async () => {
+  it('surfaces action error as a global toast when pull fails', async () => {
     const store = useSyncStore()
     await store.init()
     await store.refresh()
+    clearNotifications()
     api.syncPull.mockResolvedValueOnce({ success: false, error: '拉取失败测试' })
     const wrapper = mount(SyncPanel, { global: { plugins: [pinia] } })
     const pullBtn = wrapper.findAll('button').find((b) => b.text().includes('拉取'))!
     await pullBtn.trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('[data-test="sync-action-error"]').exists()).toBe(true))
-    expect(wrapper.find('[data-test="sync-action-error"]').text()).toBe('拉取失败测试')
-  })
-
-  it('clears action error on panel close', async () => {
-    const store = useSyncStore()
-    await store.init()
-    await store.refresh()
-    api.syncPull.mockResolvedValueOnce({ success: false, error: '拉取失败测试' })
-    const wrapper = mount(SyncPanel, { global: { plugins: [pinia] } })
-    const pullBtn = wrapper.findAll('button').find((b) => b.text().includes('拉取'))!
-    await pullBtn.trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('[data-test="sync-action-error"]').exists()).toBe(true))
-    const closeBtn = wrapper.find('.sync-panel-close')
-    await closeBtn.trigger('click')
+    await vi.waitFor(() => {
+      expect(notifications.items.some((item) => item.message === '拉取失败')).toBe(true)
+    })
+    expect(
+      notifications.items.some((item) => item.message === '拉取失败' && item.detail === '拉取失败测试')
+    ).toBe(true)
+    // 提示条不再画在面板里
     expect(wrapper.find('[data-test="sync-action-error"]').exists()).toBe(false)
   })
 

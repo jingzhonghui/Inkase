@@ -823,6 +823,9 @@
     }
 
     $$('.menubar__item', menubar).forEach(function (btn) {
+      // 没有 data-menu 的项是直接跳转的链接（如「插件开发手册」），
+      // 不绑定下拉菜单行为，否则 Enter 会被 preventDefault 吞掉。
+      if (!btn.getAttribute('data-menu')) return;
       btn.addEventListener('click', function (e) {
         e.stopPropagation();
         if (openId === btn.getAttribute('data-menu')) closeMenu(true);
@@ -915,7 +918,7 @@
           ? 'light' : 'dark';
       }
       if (applyTheme) applyTheme(next);
-      try { localStorage.setItem('inkase-theme', next); } catch (err) { /* 隐私模式忽略 */ }
+      try { localStorage.setItem('inkase-theme', next); } catch { /* 隐私模式忽略 */ }
       markTheme(name);
       toast(T.shell.themed);
     }

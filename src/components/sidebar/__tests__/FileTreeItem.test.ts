@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick, reactive } from 'vue'
 import FileTreeItem from '../FileTreeItem.vue'
 import { dialogState, resolveDialogRequest } from '../../../utils/dialog'
+import { clearNotifications, notifications } from '../../../stores/notification'
 import type { FileTreeNode } from '../../../stores/file/types'
 import { useFileStore } from '../../../stores/file'
 
@@ -167,6 +168,7 @@ describe('FileTreeItem click unsupported file', () => {
   beforeEach(() => setActivePinia(createPinia()))
   afterEach(() => {
     if (dialogState.visible) resolveDialogRequest(0)
+    clearNotifications()
     ;(window as { electronAPI?: unknown }).electronAPI = originalElectronAPI
   })
 
@@ -181,7 +183,7 @@ describe('FileTreeItem click unsupported file', () => {
     ;(window as { electronAPI?: unknown }).electronAPI = electronAPI
   }
 
-  it('shows a dialog when clicking a file the app cannot open', async () => {
+  it('shows a toast when clicking a file the app cannot open', async () => {
     stubElectronAPI({
       openFile: vi.fn(async () => ({ success: false, error: '二进制文件无法在编辑器中打开' }))
     })
@@ -190,12 +192,10 @@ describe('FileTreeItem click unsupported file', () => {
     await wrapper.find('[data-file-path="C:/docs/app.exe"]').trigger('click')
     await nextTick()
 
-    expect(dialogState.visible).toBe(true)
-    expect(dialogState.title).toBe('无法打开文件')
-    expect(dialogState.message).toBe('暂不支持 EXE 类型文件打开')
+    expect(notifications.items.some((item) => item.message === '暂不支持 EXE 类型文件打开')).toBe(true)
   })
 
-  it('does not show a dialog for a normal successful open', async () => {
+  it('does not show a toast for a normal successful open', async () => {
     stubElectronAPI({
       openFile: vi.fn(async () => ({
         success: true,
@@ -212,15 +212,15 @@ describe('FileTreeItem click unsupported file', () => {
     await wrapper.find('[data-file-path="C:/docs/a.md"]').trigger('click')
     await nextTick()
 
-    expect(dialogState.visible).toBe(false)
+    expect(notifications.items).toHaveLength(0)
   })
 
-  it('does not show a dialog when clicking a directory', async () => {
+  it('does not show a toast when clicking a directory', async () => {
     const wrapper = mountFileNode(makeDir('C:/docs/A', 'A'))
     await wrapper.find('[data-file-path="C:/docs/A"]').trigger('click')
     await nextTick()
 
-    expect(dialogState.visible).toBe(false)
+    expect(notifications.items).toHaveLength(0)
   })
 })
 

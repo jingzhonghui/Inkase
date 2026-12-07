@@ -39,7 +39,7 @@ files:
   # 仓库根目录若残留 draw.io 备份目录（42 MB，与 resources/drawio 重复），绝不能进包
   - '!.drawio-backup/**'
   # resources/ 全部走 extraResources 落到 `process.resourcesPath`
-  # （rg 搜索二进制、使用教程 PDF、draw.io webapp）。
+  # （rg 搜索二进制、draw.io webapp）。
   # 不排除的话它们会被再打一份进 app.asar——drawio 一项就是 45MB 死重。
   - '!resources/**'
   - '!**/*.{iml,o,hprof,orig,pyc,pyo,rbc,swp,csproj,sln,xproj}'
@@ -54,8 +54,6 @@ asarUnpack:
   - '**/node_modules/electron-clipboard-ex/**'
 afterPack: build/after-pack.cjs
 extraResources:
-  - from: resources/Inkase 使用教程.pdf
-    to: user-guide/Inkase 使用教程.pdf
   - from: resources/rg
     to: rg
     filter:
@@ -64,6 +62,12 @@ extraResources:
   # 打进 resources/drawio，主进程用 inkase-drawio:// 协议托管
   - from: resources/drawio
     to: drawio
+    filter:
+      - '**/*'
+  # 内置插件（`node scripts/build-plugins.mjs` 准备，dev/build/postinstall 自动调用）。
+  # 打包后由 electron/plugins/handlers.ts 的 builtinPluginDir() 读 resources/plugins。
+  - from: resources/plugins
+    to: plugins
     filter:
       - '**/*'
 win:

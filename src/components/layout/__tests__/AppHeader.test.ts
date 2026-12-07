@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '../../../stores/workspace'
 import { useSyncStore } from '../../../stores/sync'
 import { useUpdateStore } from '../../../stores/update'
 import { dialogState, resolveDialogRequest } from '../../../utils/dialog'
+import { clearNotifications, notifications } from '../../../stores/notification'
 
 function mountHeader() {
   const pinia = createPinia()
@@ -39,8 +40,17 @@ describe('AppHeader 插入对话框事件', () => {
     const labels = Array.from(wrapper.element.querySelectorAll('.menu-item')).map((el) =>
       el.textContent?.trim()
     )
-    expect(labels).toEqual(['文件', '编辑', '视图', '帮助'])
+    expect(labels).toEqual(['文件', '编辑', '帮助'])
     expect(labels).not.toContain('插入')
+    expect(labels).not.toContain('视图')
+
+    // 「设置」已挪到文件菜单下
+    await wrapper.find('.menu-item').trigger('click')
+    await wrapper.vm.$nextTick()
+    const entries = Array.from(document.querySelectorAll('.menu-entry')).map((el) =>
+      el.querySelector('.menu-entry-label')?.textContent?.trim()
+    )
+    expect(entries).toContain('设置')
     wrapper.unmount()
   })
 
@@ -239,6 +249,7 @@ describe('AppHeader 快速打开（Ctrl+P）', () => {
     ;(window as { electronAPI?: unknown }).electronAPI = originalElectronAPI
     document.body.innerHTML = ''
     if (dialogState.visible) resolveDialogRequest(0)
+    clearNotifications()
   })
 
   it('Ctrl+P 打开快速打开面板并列出文件', async () => {
@@ -286,8 +297,7 @@ describe('AppHeader 快速打开（Ctrl+P）', () => {
     await wrapper.vm.$nextTick()
     await wrapper.vm.$nextTick()
 
-    expect(dialogState.visible).toBe(true)
-    expect(dialogState.message).toContain('请先打开文件夹')
+    expect(notifications.items.some((item) => item.message.includes('请先打开文件夹'))).toBe(true)
   })
 
   it('响应 inkase:quick-open 事件打开面板', async () => {
@@ -495,6 +505,7 @@ describe('AppHeader 同步按钮', () => {
     ;(window as { electronAPI?: unknown }).electronAPI = originalElectronAPI
     document.body.innerHTML = ''
     if (dialogState.visible) resolveDialogRequest(0)
+    clearNotifications()
   })
 
   function mockSyncStatus(status: string): void {
@@ -571,7 +582,7 @@ describe('AppHeader 同步按钮', () => {
     expect(button.classes()).not.toContain('active')
   })
 
-  it('面板打开时菜单「同步」项显示勾选状态', async () => {
+  it('菜单「同步」项把状态显示在右侧，左侧标签与其他项对齐', async () => {
     mockSyncStatus('upToDate')
     const wrapper = mountHeader()
     const fileStore = useFileStore()
@@ -579,24 +590,22 @@ describe('AppHeader 同步按钮', () => {
     await wrapper.vm.$nextTick()
 
     const syncStore = useSyncStore()
+    await syncStore.refresh()
+    await wrapper.vm.$nextTick()
+
     // 打开「文件」菜单后菜单项才渲染（dropdown 挂载在 document 上）
     await wrapper.find('.menu-item').trigger('click')
     await wrapper.vm.$nextTick()
 
-    const findSyncCheck = (): string | undefined =>
-      Array.from(document.querySelectorAll('.menu-entry'))
-        .find((el) => el.textContent?.includes('同步'))
-        ?.querySelector('.menu-check')?.textContent
+    const syncEntry = Array.from(
+      document.querySelectorAll<HTMLElement>('.menu-entry')
+    ).find((el) => el.querySelector('.menu-entry-label')?.textContent?.trim() === '同步')
 
-    expect(findSyncCheck()).toBe('')
-
-    syncStore.openPanel()
-    await wrapper.vm.$nextTick()
-    expect(findSyncCheck()).toBe('✓')
-
-    syncStore.closePanel()
-    await wrapper.vm.$nextTick()
-    expect(findSyncCheck()).toBe('')
+    expect(syncEntry).toBeTruthy()
+    // 左侧不再有勾选占位——否则「同步」二字会整体右移，与其他项对不齐
+    expect(syncEntry!.querySelector('.menu-check')).toBeNull()
+    // 状态在最右列
+    expect(syncEntry!.querySelector('.menu-status')?.textContent).toBe('已同步')
   })
 })
 
@@ -645,7 +654,8 @@ describe('AppHeader 文件菜单聚合为二级菜单', () => {
     const rows = document.querySelectorAll(
       '.menu-dropdown > .menu-entry, .menu-dropdown > .menu-divider'
     )
-    expect(rows.length).toBeLessThanOrEqual(14)
+    // 「设置」从视图菜单并过来后多一行，上限相应调到 15
+    expect(rows.length).toBeLessThanOrEqual(15)
   })
 })
 
@@ -723,7 +733,7 @@ describe('AppHeader 导出图片', () => {
     expect(exportSpy).toHaveBeenCalledWith('svg')
   })
 
-  it('导出失败时弹出说明对话框', async () => {
+  it('导出失败时弹出说明通知', async () => {
     const wrapper = mountHeader()
     const fileStore = useFileStore()
     await fileStore.newMindMap()
@@ -737,8 +747,8 @@ describe('AppHeader 导出图片', () => {
     exportSubItem('PNG 图片')?.click()
     await flushPromises()
 
-    expect(dialogState.title).toBe('导出失败')
-    expect(dialogState.message).toContain('画布还没有可导出的内容')
-    resolveDialogRequest(0)
+    const toast = notifications.items.find((item) => item.message === '导出失败')
+    expect(toast).toBeTruthy()
+    expect(toast?.detail).toContain('画布还没有可导出的内容')
   })
 })

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { resolveViewLabel } from '../view-label'
 
 /**
- * 状态栏那枚只读标签与「视图 → 编辑器模式」菜单共用的展示名。
+ * 状态栏那枚只读标签用的展示名。
  *
  * 回归背景：这里早先是 `plainLanguageLabel ?? '纯文本'`，而 `effectiveEditorMode`
  * 对一切非 Markdown 文件都返回 `plain`，于是打开 `.png`（还有 `.drawio`）时

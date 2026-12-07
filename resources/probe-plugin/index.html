@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>sandbox probe</title>
+  </head>
+  <body>
+    <!--
+      必须用**外部脚本**：插件 CSP 是 `script-src 'self'`，内联脚本会被直接拦掉。
+      这既是约束也是特性——顺带验证了「插件不能往自己的页面里塞内联代码」。
+    -->
+    <script src="./probe.js"></script>
+  </body>
+</html>

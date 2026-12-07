@@ -15,13 +15,14 @@ import {
   IconWorld,
   IconX
 } from '@tabler/icons-vue'
-import { useFileStore, type EditorMode } from '../../stores/file'
+import { useFileStore } from '../../stores/file'
 import { useThemeStore } from '../../stores/theme'
 import { useUpdateStore } from '../../stores/update'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { buildBarItems } from '../../utils/tab-order'
 import { useSyncStore } from '../../stores/sync'
 import { detectPlatform } from '../../shortcuts/binding'
+import { runCommandById, hasCommandHandler } from '../../shortcuts/handlers'
 import { isForwardedCommand, pushShortcutsToMain } from '../../shortcuts/main-sync'
 import { matchCommand } from '../../shortcuts/match'
 import {
@@ -29,8 +30,9 @@ import {
   type CommandId
 } from '../../shortcuts/registry'
 import { dialogState, requestDialog } from '../../utils/dialog'
+import { notifyError, notifyInfo } from '../../stores/notification'
 import { isPromptOpen } from '../../utils/prompt'
-import { resolveViewLabel } from '../../utils/view-label'
+import type { SyncStatus } from '../../../shared/sync/types'
 import SyncPanel from './SyncPanel.vue'
 import SettingsDialog from '../settings/SettingsDialog.vue'
 import type { SettingsSectionId } from '../settings/types'
@@ -84,11 +86,7 @@ function openOfficialSite(): void {
 /** 快速打开文件（Ctrl+P）：未打开文件夹时给出提示 */
 async function openQuickOpen(): Promise<void> {
   if (!fileStore.openedFolderPath) {
-    await requestDialog({
-      title: '快速打开文件',
-      message: '请先打开文件夹后再搜索文件',
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyInfo('请先打开文件夹后再搜索文件')
     return
   }
   quickOpenVisible.value = true
@@ -111,11 +109,29 @@ interface MenuItem {
   shortcutId?: CommandId
   shortcut?: string
   payload?: string
-  checked?: boolean
+  /**
+   * 右列状态文本（如同步状态）。
+   * 与快捷键同处右列，不挤占左侧标签——左侧只留图标/文字，所有菜单项才能对齐。
+   */
+  statusText?: string
   icon?: string
   disabled?: boolean
   children?: MenuItem[]
 }
+
+/** 「文件 → 同步」右列的状态短句：短一些，别把菜单撑宽 */
+const SYNC_STATUS_TEXT: Record<SyncStatus, string> = {
+  uninitialized: '未配置',
+  syncing: '同步中',
+  upToDate: '已同步',
+  pendingCommit: '待提交',
+  pendingPush: '待推送',
+  pendingPull: '待拉取',
+  conflict: '有冲突',
+  error: '出错'
+}
+
+const syncStatusText = computed(() => SYNC_STATUS_TEXT[syncStore.status] ?? '')
 
 const activeMenu = ref<string | null>(null)
 const menuPosition = ref({ left: 0, top: 0 })
@@ -255,10 +271,11 @@ const fileMenu = computed<MenuItem[]>(() => {
       kind: 'item',
       label: '同步',
       action: 'sync',
-      checked: syncStore.panelOpen,
+      statusText: syncStatusText.value,
       disabled: !fileStore.openedFolderPath
     },
     { kind: 'divider' },
+    { kind: 'item', label: '设置', action: 'settings', shortcutId: 'app.settings' },
     { kind: 'item', label: '退出', action: 'exit' }
   ]
 })
@@ -311,9 +328,6 @@ const editMenu = computed<MenuItem[]>(() => [
   }
 ])
 
-/** 当前生效的编辑模式：非 .md/.mdx 文件（如 .txt）实际按源码编辑显示 */
-const effectiveMode = computed<EditorMode>(() => fileStore.effectiveEditorMode)
-
 /** 当前标签是否为思维导图（无 Markdown 正文，部分菜单项对它不适用） */
 const isMindMapActiveTab = computed(() => fileStore.activeTab?.fileInfo?.format === 'mindmap')
 
@@ -333,80 +347,6 @@ const canConvertToMindMap = computed(
   () => !isMindMapActiveTab.value && (fileStore.activeTab?.content ?? '').trim().length > 0
 )
 
-/** 只读标签的展示名：与状态栏共用一份判定（图片/PDF/导图/图表都不该叫「纯文本」） */
-const viewLabel = computed(() =>
-  resolveViewLabel({
-    format: fileStore.activeTab?.fileInfo?.format,
-    name: fileStore.activeTab?.fileInfo?.name
-  })
-)
-
-const viewMenu = computed<MenuItem[]>(() => [
-  {
-    kind: 'submenu',
-    label: '编辑器模式',
-    disabled: !fileStore.canSwitchEditorMode,
-    children: [
-      {
-        kind: 'item',
-        label: '即时渲染',
-        action: 'mode-ir',
-        checked: effectiveMode.value === 'ir',
-        disabled: !fileStore.canSwitchEditorMode
-      },
-      {
-        kind: 'item',
-        label: '源码编辑',
-        action: 'mode-source',
-        checked: effectiveMode.value === 'source',
-        disabled: !fileStore.canSwitchEditorMode
-      },
-      {
-        kind: 'item',
-        label: '分屏预览',
-        action: 'mode-split',
-        checked: effectiveMode.value === 'split',
-        disabled: !fileStore.canSwitchEditorMode
-      },
-      ...(effectiveMode.value === 'plain'
-        ? [
-            {
-              kind: 'item' as const,
-              label: viewLabel.value,
-              action: 'mode-plain',
-              checked: true,
-              disabled: true
-            }
-          ]
-        : [])
-    ]
-  },
-  {
-    kind: 'submenu',
-    label: '主题',
-    children: [
-      { kind: 'item', label: '浅色', action: 'theme-light', checked: themeStore.theme === 'light' },
-      { kind: 'item', label: '深色', action: 'theme-dark', checked: themeStore.theme === 'dark' },
-      {
-        kind: 'item',
-        label: '跟随系统',
-        action: 'theme-system',
-        checked: themeStore.theme === 'system'
-      }
-    ]
-  },
-  { kind: 'divider' },
-  {
-    kind: 'item',
-    label: '显示侧边栏',
-    action: 'toggle-sidebar',
-    checked: !fileStore.sidebarCollapsed
-  },
-  { kind: 'item', label: 'AI 助手', action: 'open-ai', checked: workspaceStore.isAi },
-  { kind: 'divider' },
-  { kind: 'item', label: '设置', action: 'settings', shortcutId: 'app.settings' }
-])
-
 const helpMenu = computed<MenuItem[]>(() => {
   const status = updateStore.status
   const percent = Math.min(100, Math.max(0, updateStore.progress?.percent ?? 0))
@@ -418,7 +358,6 @@ const helpMenu = computed<MenuItem[]>(() => {
         : '检查更新'
   return [
     { kind: 'item', label: checkLabel, action: 'check-updates' },
-    { kind: 'item', label: '使用文档', action: 'docs' },
     { kind: 'divider' },
     { kind: 'item', label: '关于 Inkase', action: 'about' }
   ]
@@ -427,14 +366,12 @@ const helpMenu = computed<MenuItem[]>(() => {
 const MENU_DEFS = [
   { name: 'file', label: '文件' },
   { name: 'edit', label: '编辑' },
-  { name: 'view', label: '视图' },
   { name: 'help', label: '帮助' }
 ]
 
 const menus = computed<Record<string, MenuItem[]>>(() => ({
   file: fileMenu.value,
   edit: editMenu.value,
-  view: viewMenu.value,
   help: helpMenu.value
 }))
 
@@ -551,11 +488,7 @@ async function exportBatchPdf(): Promise<void> {
 async function exportMindMapImage(format: 'png' | 'svg'): Promise<void> {
   const ok = await fileStore.exportMindMapImage(format)
   if (!ok && fileStore.error) {
-    await requestDialog({
-      title: '导出失败',
-      message: fileStore.error,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError('导出失败', fileStore.error)
   }
 }
 
@@ -585,14 +518,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
   closeMenu()
   if (EDIT_ACTIONS.has(item.action)) {
     window.dispatchEvent(new CustomEvent(`editor:${item.action}`))
-    return
-  }
-  if (item.action.startsWith('mode-')) {
-    fileStore.setEditorMode(item.action.replace('mode-', '') as 'ir' | 'source' | 'split')
-    return
-  }
-  if (item.action.startsWith('theme-')) {
-    themeStore.setTheme(item.action.replace('theme-', '') as 'light' | 'dark' | 'system')
     return
   }
   switch (item.action) {
@@ -681,12 +606,6 @@ async function runMenuItem(item: MenuItem): Promise<void> {
     case 'exit':
       window.electronAPI?.windowClose()
       break
-    case 'toggle-sidebar':
-      fileStore.toggleSidebar()
-      break
-    case 'open-ai':
-      openAiPanel()
-      break
     case 'sync':
       syncStore.openPanel()
       break
@@ -703,50 +622,11 @@ async function runMenuItem(item: MenuItem): Promise<void> {
         }
         const result = await updateStore.check()
         if (result === 'not-available') {
-          await window.electronAPI.showMessageBox({
-            type: 'info',
-            title: '检查更新',
-            message: '当前已是最新版本'
-          })
+          notifyInfo('当前已是最新版本')
         } else if (result === 'error') {
-          await window.electronAPI.showMessageBox({
-            type: 'error',
-            title: '检查更新失败',
-            message: updateStore.errorMessage || '检查更新失败'
-          })
+          notifyError('检查更新失败', updateStore.errorMessage || undefined)
         }
         // available 时由 UpdateDialog 自动弹出
-      }
-      break
-    case 'docs':
-      {
-        try {
-          const result = await window.electronAPI.getUserGuidePath()
-          if (!result.success || !result.data) {
-            await window.electronAPI.showMessageBox({
-              type: 'error',
-              title: '打开使用教程失败',
-              message: result.error || '内置使用教程不存在。'
-            })
-            break
-          }
-          // 使用内置 PDF 查看器打开教程
-          const opened = await fileStore.openFile(result.data, { addToRecent: false })
-          if (!opened && fileStore.error) {
-            await window.electronAPI.showMessageBox({
-              type: 'error',
-              title: '打开使用教程失败',
-              message: fileStore.error
-            })
-          }
-        } catch (error) {
-          const details = error instanceof Error ? error.message : String(error)
-          await window.electronAPI.showMessageBox({
-            type: 'error',
-            title: '打开使用教程失败',
-            message: `无法打开内置使用教程：${details}`
-          })
-        }
       }
       break
     case 'about':
@@ -851,16 +731,6 @@ function handleOpenSettingsEvent(event: Event): void {
 
 function toggleTheme(): void {
   themeStore.toggleTheme()
-}
-
-/**
- * 打开 AI 助手。
- *
- * AI 已经不是独立标签，而是工作台的一段；「打开 AI」翻译成「打开工作台并切到
- * AI 段」。菜单、工具栏、快捷键三个入口都走这里，落点只有一处。
- */
-function openAiPanel(): void {
-  workspaceStore.open('ai')
 }
 
 /**
@@ -1030,8 +900,25 @@ function isAnyDialogOpen(): boolean {
  *
  * 派发只负责「命令 → 动作」的映射，键位判断全在注册表与 `matchCommand` 里。
  * 这样将来加录制界面时，改的是绑定数据，不是这张表。
+ *
+ * 先问命令处理器注册表（插件可接管），没人认领才走下面的内建分支。
  */
-function runCommand(id: CommandId): void {
+async function runCommand(id: CommandId): Promise<void> {
+  // 同步快路径：没人认领就不 await，保证内建命令的执行时机与改造前一致
+  if (hasCommandHandler(id) && (await runCommandById(id, {}))) return
+
+  try {
+    runBuiltinCommand(id)
+  } catch (error) {
+    // 派发器在 keydown 回调里被 `void runCommand(...)` 调用：内建分支里若有同步
+    // 异常（store 内部抛错等），不接住就会变成 unhandled rejection，日志位置也
+    // 从「按键处」漂到「Promise 处」。这里收口，保持改造前「错误就地可见」的观感。
+    console.error(`[commands] 内建命令执行失败：${id}`, error)
+  }
+}
+
+/** 内建命令的映射表；没人注册的命令最终落到这里 */
+function runBuiltinCommand(id: CommandId): void {
   switch (id) {
     case 'file.new':
       void newFile()
@@ -1102,7 +989,7 @@ function handleKeydown(event: KeyboardEvent): void {
   if (!command) return
 
   event.preventDefault()
-  runCommand(command.id)
+  void runCommand(command.id)
 }
 
 let removeMaximizedListener: (() => void) | null = null
@@ -1142,7 +1029,7 @@ onMounted(async () => {
   // 只判 electronAPI 是否存在会让这里直接抛 TypeError。
   removeShortcutListener =
     window.electronAPI?.onAppShortcut?.((commandId) => {
-      if (isForwardedCommand(commandId)) runCommand(commandId)
+      if (isForwardedCommand(commandId)) void runCommand(commandId)
     }) ?? null
 })
 
@@ -1358,17 +1245,15 @@ onUnmounted(() => {
                           :size="14"
                         />
                       </span>
-                      <span
-                        v-if="sub.checked !== undefined"
-                        class="menu-check"
-                      >{{
-                        sub.checked ? '✓' : ''
-                      }}</span>
                       {{ sub.label }}
                     </span>
                     <!-- 二级菜单里的条目同样要显示快捷键，否则挪进子菜单的 Ctrl+N 会「消失」。
                          这里必须和顶层一样走 menuShortcut（= 注册表 + 用户覆盖值），
                          不能读 sub.shortcut 字面量——那种写法在改键后就不跟手了 -->
+                    <span
+                      v-if="sub.statusText"
+                      class="menu-status"
+                    >{{ sub.statusText }}</span>
                     <span
                       v-if="menuShortcut(sub)"
                       class="shortcut"
@@ -1396,14 +1281,12 @@ onUnmounted(() => {
             @click="runMenuItem(item)"
           >
             <span class="menu-entry-label">
-              <span
-                v-if="item.checked !== undefined"
-                class="menu-check"
-              >{{
-                item.checked ? '✓' : ''
-              }}</span>
               {{ item.label }}
             </span>
+            <span
+              v-if="item.statusText"
+              class="menu-status"
+            >{{ item.statusText }}</span>
             <span
               v-if="menuShortcut(item)"
               class="shortcut"
@@ -1846,6 +1729,12 @@ onUnmounted(() => {
   font-family: var(--font-mono);
 }
 
+/* 右列状态（如同步状态）：与快捷键同处右侧，左侧标签因此保持同一起始位置 */
+.menu-entry .menu-status {
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--color-text-tertiary);
+}
+
 .menu-entry .sub-indicator {
   font-size: calc(var(--ui-font-size) - 3px);
   color: var(--color-text-tertiary);
@@ -1880,13 +1769,6 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.menu-check {
-  width: 18px;
-  color: var(--color-primary);
-  font-weight: 600;
-  text-align: left;
-}
-
 .menu-icon {
   display: inline-flex;
   align-items: center;
@@ -1907,8 +1789,8 @@ onUnmounted(() => {
   opacity: 0.7;
 }
 
-.menu-entry.disabled .menu-check,
-.menu-entry.disabled .shortcut {
+.menu-entry.disabled .shortcut,
+.menu-entry.disabled .menu-status {
   color: inherit;
 }
 

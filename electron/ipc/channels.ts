@@ -55,11 +55,17 @@ export const IPC_CHANNELS = {
     /** 选一张图片拷进 `<导图名>.assets/`，返回相对路径 */
     ADD_ASSET: 'mindmap:addAsset',
     OPEN_ASSET: 'mindmap:openAsset',
-    SAVE_ASSET_AS: 'mindmap:saveAssetAs'
-  },
-  DIAGRAM: {
-    /** 自托管 draw.io webapp 是否就位（渲染层据此决定挂 iframe 还是提示缺组件） */
-    INFO: 'diagram:info'
+    SAVE_ASSET_AS: 'mindmap:saveAssetAs',
+    /**
+     * 按**包内路径**移除解压目录里的资源（插件 `asset.remove` 的落点）。
+     *
+     * 与 `OPEN_ASSET` / `SAVE_ASSET_AS` 的区别：那两条从渲染层拿绝对路径，
+     * 因为调用方是内核的导图编辑器；插件不该知道绝对路径，所以这里只收
+     * `assets/...` 形式的包内路径，由主进程自己拼到解压目录下。
+     */
+    REMOVE_ASSET: 'mindmap:removeAsset',
+    /** 按包内路径解析出解压后的绝对路径（宿主内部用，不经过预加载层暴露给插件） */
+    RESOLVE_ASSET: 'mindmap:resolveAsset'
   },
   THEME: {
     /**
@@ -76,7 +82,6 @@ export const IPC_CHANNELS = {
     PING: 'ping',
     GET_VERSION: 'app:getVersion',
     GET_PLATFORM: 'app:getPlatform',
-    GET_USER_GUIDE_PATH: 'app:getUserGuidePath',
     CONFIRM_CLOSE: 'app:confirm-close',
     CLOSE_CONFIRMED: 'app:close-confirmed',
     /**
@@ -204,5 +209,44 @@ export const IPC_CHANNELS = {
       AUTHORIZE: 'ai:workspace:authorize'
     },
     EVENT: 'ai:run:event'
+  },
+  PLUGIN: {
+    /** invoke() → { plugins, errors }；每次调用都重新扫描，插件装完不必重启 */
+    LIST: 'plugin:list',
+    /** invoke({ id, enabled }) → 最新 PluginListItem[] */
+    ENABLE: 'plugin:enable',
+    /** invoke(id) → 在文件管理器中定位插件目录 */
+    REVEAL: 'plugin:reveal',
+    /** invoke() → 重新扫描并返回最新列表 */
+    RELOAD: 'plugin:reload',
+    /** invoke({ pluginId, tabId, path, allow }) → { url }；资产 token 只在这里签发 */
+    ASSET_URL: 'plugin:assetUrl',
+    /** invoke() → 打开文件框、预检并暂存；渲染层确认后再 INSTALL_CONFIRM */
+    INSTALL: 'plugin:install',
+    /** invoke({ pendingId }) → 落盘并重扫；调用前渲染层已过标签门禁 */
+    INSTALL_CONFIRM: 'plugin:installConfirm',
+    /** invoke({ pendingId }) → 丢弃暂存 */
+    INSTALL_CANCEL: 'plugin:installCancel',
+    /** invoke({ id }) → 卸载未审核插件（主进程校验目录归属） */
+    UNINSTALL: 'plugin:uninstall',
+    /** invoke({ id, capability, value }) → 设置/清除授权 */
+    GRANT_SET: 'plugin:grantSet',
+    /** invoke({ id }) → 清空该插件全部授权 */
+    GRANT_RESET: 'plugin:grantReset',
+    /** invoke() → 在文件管理器中定位审计日志 */
+    REVEAL_AUDIT: 'plugin:revealAudit',
+    /** invoke({ pluginId, action, result, tabId?, detail? }) → 追加审计（渲染层上报） */
+    AUDIT: 'plugin:audit',
+    /**
+     * 系统能力：剪贴板 / 外部链接 / 用户选文件。
+     *
+     * 与 `PLUGIN.*` 分开命名，因为它们**不是**插件管理操作，而是「插件能代用户做的事」；
+     * 参数收敛规则也完全不同（见 `plugin-capability-handlers.ts`）。
+     */
+    CAPABILITY: {
+      CLIPBOARD_WRITE: 'plugin:clipboardWrite',
+      OPEN_EXTERNAL: 'plugin:openExternal',
+      PICK_FILE: 'plugin:pickFile'
+    }
   }
 } as const

@@ -4,6 +4,7 @@ import { IconChevronRight, IconFolderOpen } from '@tabler/icons-vue'
 import { useFileStore, type FileTreeNode } from '../../stores/file'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { requestDialog } from '../../utils/dialog'
+import { notifyError, notifyWarning } from '../../stores/notification'
 import { requestPrompt } from '../../utils/prompt'
 import { validateWindowsFolderName, validateWindowsFileName } from '../../utils/windows-filename'
 import { dedupeTopLevelPaths } from '../../../shared/fs/dedupe'
@@ -55,11 +56,7 @@ async function handleDropToFolder(targetDir: string): Promise<void> {
   if (movableSources.length === 0) return
   const ok = await fileStore.moveItems(movableSources, targetDir)
   if (!ok) {
-    await requestDialog({
-      title: '无法移动',
-      message: fileStore.error || '移动失败',
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError('无法移动', fileStore.error || '移动失败')
   }
 }
 
@@ -233,11 +230,7 @@ async function pasteHere(targetDir: string | null): Promise<void> {
   if (!targetDir) return
   const ok = await fileStore.pasteInto(targetDir)
   if (!ok && fileStore.error) {
-    await requestDialog({
-      title: '无法粘贴',
-      message: fileStore.error,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError('无法粘贴', fileStore.error)
   }
 }
 
@@ -533,11 +526,10 @@ async function promptCreateFile(dirPath: string, initialName = ''): Promise<void
   if (!name) return
   const ok = await fileStore.createFile(dirPath, name)
   if (!ok) {
-    await requestDialog({
-      title: '新建文件失败',
-      message: fileStore.error || `无法创建“${name}”，请检查名称是否已存在或文件夹是否可写`,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError(
+      '新建文件失败',
+      fileStore.error || `无法创建“${name}”，请检查名称是否已存在或文件夹是否可写`
+    )
   }
 }
 
@@ -572,11 +564,10 @@ async function promptRename(node: FileTreeNode): Promise<void> {
   if (!name || name === node.name) return
   const ok = await fileStore.renameItem(node.path, name)
   if (!ok) {
-    await requestDialog({
-      title: '重命名失败',
-      message: fileStore.error || '重命名失败，请检查目标名称是否已存在或文件夹是否被占用',
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError(
+      '重命名失败',
+      fileStore.error || '重命名失败，请检查目标名称是否已存在或文件夹是否被占用'
+    )
   }
 }
 
@@ -604,11 +595,7 @@ async function promptDelete(node: FileTreeNode): Promise<boolean> {
   if (!ok) {
     // 回收站失败（网络盘、只读卷、回收站容量超限）必须说出来：
     // 文件还在磁盘上，静默失败会让用户以为删掉了
-    await requestDialog({
-      title: '删除失败',
-      message: fileStore.error || `无法删除“${node.name}”，请检查文件是否被占用`,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyError('删除失败', fileStore.error || `无法删除“${node.name}”，请检查文件是否被占用`)
   }
   return ok
 }
@@ -638,11 +625,10 @@ async function promptDeleteSelection(): Promise<void> {
     if (!(await fileStore.deleteItem(path))) failed.push(path.split(/[/\\]/).pop() || path)
   }
   if (failed.length > 0) {
-    await requestDialog({
-      title: failed.length === paths.length ? '删除失败' : '部分项目删除失败',
-      message: `以下项目没能移入回收站：${failed.join('、')}`,
-      buttons: [{ label: '确定', value: 0, primary: true }]
-    })
+    notifyWarning(
+      failed.length === paths.length ? '删除失败' : '部分项目删除失败',
+      `以下项目没能移入回收站：${failed.join('、')}`
+    )
   }
 }
 

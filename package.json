@@ -1,6 +1,6 @@
 {
   "name": "inkase",
-  "version": "0.4.6",
+  "version": "0.5.0",
   "description": "Inkase - 自包含文档工作台",
   "main": "./out/main/main.cjs",
   "author": "Inkase Team",
@@ -19,9 +19,9 @@
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
     "start": "electron-vite preview",
-    "dev": "node scripts/fetch-drawio.mjs && node scripts/dev.mjs",
-    "build": "node scripts/fetch-drawio.mjs && pnpm run typecheck && electron-vite build",
-    "postinstall": "electron-builder install-app-deps && node scripts/fetch-drawio.mjs --optional",
+    "dev": "node scripts/fetch-drawio.mjs && node scripts/build-plugins.mjs --optional && node scripts/dev.mjs",
+    "build": "node scripts/fetch-drawio.mjs && node scripts/build-plugins.mjs --optional && pnpm run typecheck && electron-vite build",
+    "postinstall": "electron-builder install-app-deps && node scripts/fetch-drawio.mjs --optional && node scripts/build-plugins.mjs --optional",
     "build:unpack": "pnpm run build && electron-builder --dir",
     "build:win": "pnpm run prepare:rg:win && pnpm run build && electron-builder --win",
     "build:win:ci": "pnpm run prepare:rg:win && pnpm run build && electron-builder --win --publish never",
@@ -29,7 +29,8 @@
     "build:mac:ci": "pnpm run prepare:rg:mac && pnpm run build && electron-builder --mac --publish never",
     "build:linux": "pnpm run prepare:rg:linux && pnpm run build && electron-builder --linux",
     "build:linux:ci": "pnpm run prepare:rg:linux && pnpm run build && electron-builder --linux --publish never",
-    "test": "vitest"
+    "test": "vitest",
+    "smoke:plugin": "node scripts/smoke-plugin.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "3.0.144",

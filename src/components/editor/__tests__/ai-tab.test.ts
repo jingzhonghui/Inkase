@@ -207,31 +207,25 @@ describe('工作台视图', () => {
 })
 
 describe('AI 入口', () => {
-  it('不再自动打开 AI，从视图菜单打开时进入工作台的 AI 段', async () => {
+  it('菜单栏不再提供 AI 助手入口——AI 常驻工作台，入口只剩工作台分段', async () => {
     setActivePinia(createPinia())
     const wrapper = mount(AppHeader, {
       global: { stubs: { teleport: true } }
     })
-    const aiStore = useAiStore()
-    const workspace = useWorkspaceStore()
-    expect(aiStore.panelOpen).toBe(false)
 
-    await wrapper.findAll('.menu-item').find((item) => item.text() === '视图')!.trigger('click')
-    await wrapper.findAll('.menu-entry').find((item) => item.text().includes('AI 助手'))!.trigger('click')
+    await wrapper.findAll('.menu-item').find((item) => item.text() === '文件')!.trigger('click')
+    const entries = wrapper.findAll('.menu-entry').map((item) => item.text())
 
-    expect(aiStore.panelOpen).toBe(true)
-    expect(workspace.active).toBe(true)
-    expect(workspace.segment).toBe('ai')
+    expect(entries.some((text) => text.includes('AI 助手'))).toBe(false)
   })
 
-  it('头部不再有独立的 AI 按钮——AI 常驻工作台，入口只剩菜单与工作台分段', () => {
+  it('头部不再有独立的 AI 按钮', () => {
     setActivePinia(createPinia())
     const wrapper = mount(AppHeader, {
       global: { stubs: { teleport: true } }
     })
 
     expect(wrapper.find('[aria-label="AI 助手"]').exists()).toBe(false)
-    // 菜单里的入口还在：它是键盘/鼠标之外唯一不经过标签栏的路径
     expect(wrapper.find('.menu-item').exists()).toBe(true)
   })
 })

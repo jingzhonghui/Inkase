@@ -1,0 +1,22 @@
+{
+  "id": "inkase.pdf",
+  "name": "PDF 阅读器",
+  "version": "1.0.0",
+  "publisher": "inkase",
+  "description": "在 iframe 内用 pdf.js 渲染 PDF。",
+  "engines": { "inkase": ">=0.4.0" },
+  "main": "index.html",
+  "activationEvents": ["onDocument:*.pdf"],
+  "capabilities": ["document:read", "asset:read", "state", "ui:outline", "ui:status"],
+  "policy": { "wasm": true },
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "inkase.pdf.viewer",
+        "viewLabel": "PDF",
+        "selector": [{ "filenamePattern": "*.pdf" }],
+        "priority": "default"
+      }
+    ]
+  }
+}

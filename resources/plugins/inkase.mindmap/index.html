@@ -1,0 +1,1145 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>思维导图</title>
+    <!--
+      mind-elixir 用 IIFE 版：它是一段经典脚本（`var MindElixir = …`），
+      由 CSP 的 `script-src 'self'` 放行；Vue 的运行时编译器要 `new Function`，
+      而插件 CSP 永远没有 `unsafe-eval`，所以画布侧不用 Vue。
+    -->
+    <link rel="stylesheet" href="../vendor/mind-elixir/MindElixir.css" />
+    <style>
+      /*
+        与内核 `src/utils/mindmap/theme.ts` 读取的变量同名：那边用
+        `getComputedStyle(documentElement)` 取 `--color-bg-primary` 等，
+        插件里没有内核的全局样式，所以在这里补一份。插件 iframe 的主题由主进程
+        `nativeTheme.themeSource` 决定，因此只要跟随 `prefers-color-scheme` 即可。
+      */
+      :root {
+        --color-bg: #f2f4f7;
+        --color-bg-primary: #ffffff;
+        --color-bg-secondary: #f5f7fa;
+        --color-bg-tertiary: #e5e7eb;
+        --color-text: #1f2329;
+        --color-text-secondary: #5f6673;
+        --color-text-tertiary: #8a919e;
+        --color-border: #e0e0e0;
+        --color-border-hover: #cfd4dc;
+        --color-primary: #4a7dff;
+        --color-primary-light: #e8f0ff;
+        --color-warning: #f59e0b;
+        --radius-sm: 4px;
+        --radius-md: 6px;
+        --radius-lg: 10px;
+        --ui-font-size: 13px;
+        --mm-canvas-bg: #ffffff;
+        --mm-panel-bg: rgba(245, 247, 250, 0.95);
+        --mm-border: rgba(0, 0, 0, 0.1);
+        --mm-text: #333333;
+        --mm-text-muted: #888888;
+        --mm-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --color-bg: #141414;
+          --color-bg-primary: #1e1e1e;
+          --color-bg-secondary: #2a2a2a;
+          --color-bg-tertiary: #3a3a3a;
+          --color-text: #e6e6e6;
+          --color-text-secondary: #b0b0b0;
+          --color-text-tertiary: #8a8a8a;
+          --color-border: #3a3a3a;
+          --color-border-hover: #4a4a4a;
+          --color-primary: #5b8cff;
+          --color-primary-light: #24304d;
+          --color-warning: #fbbf24;
+          --mm-canvas-bg: #1e1e1e;
+          --mm-panel-bg: rgba(42, 42, 42, 0.95);
+          --mm-border: rgba(255, 255, 255, 0.12);
+          --mm-text: #e6e6e6;
+          --mm-text-muted: #9a9a9a;
+          --mm-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--color-bg, #f2f4f7);
+        color: var(--color-text, #1f2329);
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        font-size: var(--ui-font-size, 13px);
+      }
+      #app {
+        position: relative;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      /*
+        左右分栏：左边画布、右边属性栏（对齐内核改造前的 `MindMapEditor`）。
+        属性栏宽度固定、画布吃掉剩余空间；面板变窄时画布先让位。
+      */
+      .mm-body {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: row;
+        gap: 8px;
+        padding: 8px;
+      }
+
+      .mm-main {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* —— 修复提示横幅（原版 `mind-map-repair`） —— */
+      .mm-repair {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        margin-bottom: 8px;
+        padding: 8px 12px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background-color: var(--color-bg-primary);
+        font-size: calc(var(--ui-font-size) - 1px);
+      }
+      .mm-repair[hidden] {
+        display: none;
+      }
+      .mm-repair-body {
+        flex: 1;
+        min-width: 0;
+      }
+      .mm-repair-title {
+        margin: 0 0 4px;
+        color: var(--color-text);
+      }
+      .mm-repair-list {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--color-text-secondary);
+        line-height: 1.6;
+      }
+      .mm-repair-close {
+        flex: 0 0 auto;
+      }
+
+      /* 画布卡片：圆角裁掉内容，边界靠柔和外阴影 + 底板色差交代 */
+      .mm-viewport {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        position: relative;
+        overflow: hidden;
+        border-radius: var(--radius-lg);
+        background-color: var(--color-bg-primary);
+        box-shadow: 0 1px 2px rgb(15 23 42 / 0.06);
+      }
+      #canvas {
+        position: absolute;
+        inset: 0;
+      }
+      /* mind-elixir 的容器必须给确定的尺寸，否则首帧排不出来 */
+      #canvas .map-container {
+        width: 100%;
+        height: 100%;
+      }
+      /*
+        `.map-canvas` 是内核导出的约定：`buildMindMapSvg` 通过
+        `element.closest('.map-canvas')` 读画布缩放（`transform: scale`），
+        通过 `.map-container` 读背景色。插件里沿用同名类，导出就能直接复用
+        内核那份实现（`src/utils/mindmap/svg-export.ts`），不必分叉。
+      */
+      .mind-map-canvas {
+        position: relative;
+      }
+
+      /* —— 属性栏 —— */
+      .mm-inspector {
+        flex: 0 0 264px;
+        width: 264px;
+        max-width: 45%;
+        min-width: 180px;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        background-color: var(--color-bg-primary);
+        overflow: hidden;
+        font-size: var(--ui-font-size);
+      }
+      .mm-tabs {
+        flex-shrink: 0;
+        display: flex;
+        gap: 2px;
+        padding: 6px 8px 0;
+        border-bottom: 1px solid var(--color-border);
+      }
+      .mm-tab {
+        padding: 5px 12px;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: var(--radius-md) var(--radius-md) 0 0;
+        background-color: transparent;
+        color: var(--color-text-secondary);
+        font: inherit;
+        cursor: pointer;
+      }
+      .mm-tab:hover {
+        color: var(--color-text);
+      }
+      .mm-tab.is-active {
+        color: var(--color-primary);
+        border-bottom-color: var(--color-primary);
+      }
+      .mm-panel {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px 14px 16px;
+      }
+      .mm-panel[hidden] {
+        display: none;
+      }
+      .mm-empty {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px 0;
+      }
+      .mm-empty[hidden] {
+        display: none;
+      }
+      .mm-empty-title {
+        margin: 0;
+        color: var(--color-text-secondary);
+      }
+      .mm-empty-hint {
+        margin: 0;
+        color: var(--color-text-tertiary);
+        font-size: calc(var(--ui-font-size) - 1px);
+        line-height: 1.6;
+      }
+      .mm-inspector-body {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .mm-inspector-body[hidden] {
+        display: none;
+      }
+      .mm-meta {
+        margin: 0;
+        color: var(--color-text-tertiary);
+        font-size: calc(var(--ui-font-size) - 1px);
+      }
+      .mm-section {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .mm-section[hidden] {
+        display: none;
+      }
+      .mm-label {
+        margin: 0;
+        color: var(--color-text-secondary);
+        font-size: calc(var(--ui-font-size) - 1px);
+      }
+      .mm-input {
+        padding: 6px 8px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background-color: var(--color-bg-primary);
+        color: var(--color-text);
+        font-family: inherit;
+        font-size: var(--ui-font-size);
+        line-height: 1.6;
+        resize: vertical;
+      }
+      .mm-input.is-note {
+        background-color: var(--color-bg-secondary);
+      }
+      .mm-input:focus {
+        outline: none;
+        border-color: var(--color-primary);
+      }
+      .mm-actions {
+        display: flex;
+        gap: 8px;
+      }
+      .mm-action {
+        padding: 4px 10px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background-color: var(--color-bg-primary);
+        color: var(--color-text);
+        font: inherit;
+        font-size: calc(var(--ui-font-size) - 1px);
+        cursor: pointer;
+      }
+      .mm-action.is-primary {
+        border-color: var(--color-primary);
+        color: var(--color-primary);
+      }
+      .mm-action:disabled {
+        color: var(--color-text-tertiary);
+        border-color: var(--color-border);
+        cursor: default;
+      }
+      .mm-colors {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .mm-color {
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border: 1px solid var(--color-border);
+        border-radius: 50%;
+        cursor: pointer;
+      }
+      .mm-color:hover {
+        transform: scale(1.12);
+      }
+      /* 选中色块用外圈描边表示，避免改色块本身的填充色 */
+      .mm-color.is-active {
+        box-shadow:
+          0 0 0 2px var(--color-bg-primary),
+          0 0 0 3px var(--color-primary);
+      }
+      .mm-color.is-auto {
+        width: auto;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 11px;
+        background-color: transparent;
+        color: var(--color-text-secondary);
+        font-size: calc(var(--ui-font-size) - 2px);
+      }
+      .mm-hint {
+        margin: 0;
+        color: var(--color-text-tertiary);
+        font-size: calc(var(--ui-font-size) - 2px);
+        line-height: 1.5;
+      }
+
+      /* —— 画布标签页里的控制条（与内核 `MindMapControlBar` panel 形态一致） —— */
+      .mm-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        font-size: var(--ui-font-size);
+      }
+      .mm-controls-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .mm-controls-label {
+        display: block;
+        width: 100%;
+        margin-bottom: 2px;
+        color: var(--color-text-secondary);
+        font-size: calc(var(--ui-font-size) - 1px);
+      }
+      .mm-control {
+        height: 26px;
+        padding: 0 10px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background-color: var(--color-bg-primary);
+        color: var(--color-text-secondary);
+        font: inherit;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .mm-control:hover {
+        background-color: var(--color-bg-secondary);
+        color: var(--color-text);
+      }
+      .mm-control.is-active {
+        border-color: var(--color-primary);
+        background-color: var(--color-primary-light);
+        color: var(--color-primary);
+      }
+
+      /* —— 画布内查找面板（与内核 `FindReplacePanel` 同一套外观） —— */
+      .mm-find {
+        position: absolute;
+        top: 12px;
+        right: 16px;
+        z-index: 30;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 10px;
+        background: var(--color-bg-primary);
+        border: 1px solid var(--color-border);
+        border-radius: 8px;
+        box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+      }
+      .mm-find[hidden] {
+        display: none;
+      }
+      .mm-find-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .mm-find-input {
+        width: 180px;
+        padding: 4px 8px;
+        font: inherit;
+        font-size: var(--ui-font-size);
+        color: var(--color-text);
+        background: var(--color-bg-secondary);
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        outline: none;
+      }
+      .mm-find-input:focus {
+        border-color: var(--color-primary);
+      }
+      .mm-find-btn {
+        padding: 4px 8px;
+        font: inherit;
+        font-size: calc(var(--ui-font-size) - 1px);
+        color: var(--color-text-secondary);
+        background: transparent;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .mm-find-btn:hover {
+        color: var(--color-text);
+        background: var(--color-bg-secondary);
+      }
+      .mm-find-count {
+        font-size: calc(var(--ui-font-size) - 1px);
+        color: var(--color-text-tertiary);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .mm-find-options {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: calc(var(--ui-font-size) - 1px);
+        color: var(--color-text-tertiary);
+        cursor: pointer;
+      }
+
+      /*
+        主题（图元）尺寸：与内核改造前一致，比渲染库默认小一档。
+        渲染库把尺寸写死在样式表里——`.map-container { font-size: 16px }`、
+        根主题 `font-size: 25px` + `padding: 10px 30px`、一级主题 `padding: 8px 25px`
+        ——主题盒子是 flex 自适应内容的，只能按选择器覆盖。
+      */
+      .mind-map-canvas .map-container {
+        font-size: 14px;
+      }
+      .mind-map-canvas me-root me-tpc {
+        padding: 9px 24px;
+        font-size: 20px;
+      }
+      .mind-map-canvas me-main > me-wrapper > me-parent > me-tpc {
+        padding: 6px 16px;
+      }
+
+      /*
+        有备注的主题：右下角一个小圆点。
+        用伪元素画，不参与布局，因此不会干扰渲染库的尺寸测量与连线计算。
+      */
+      .mind-map-canvas me-tpc.has-note::after {
+        content: '';
+        position: absolute;
+        right: -3px;
+        bottom: -3px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background-color: var(--color-primary);
+        box-shadow: 0 0 0 2px var(--color-bg-primary);
+        pointer-events: none;
+      }
+
+      /*
+        渲染库自带的折叠圆点（`me-epd`）：它和下面的 +/- 按钮是同一件事，
+        留着会重复。`display:none` 不移除节点——库的 `expandNode` 靠
+        `parentNode.children[1]` 取它来同步 expanded 状态，移除会让折叠崩溃。
+      */
+      .mind-map-canvas me-epd {
+        display: none;
+      }
+
+      /*
+        根主题的折叠（纯视图，不写盘）。
+
+        渲染库的布局从不读根主题自己的 `expanded`：根的子主题永远由
+        `me-main.lhs / me-main.rhs` 渲染，调 `expandNodeAll(root,false)`
+        数据变了、画面却一点不动。所以根主题的 +/- 由视图层实现：在
+        `.map-container` 上挂这个 class，把除 `me-root` 以外的布局节点
+        （左右子主题、连线、概要、关系线、标签容器）隐藏。
+
+        用 `visibility: hidden` 而不是 `display: none`：后者会让库的 flex
+        布局重新分配空间，根主题被重新居中，而画布平移量不变 —— 表现出来
+        就是「一折叠中心主题就移位置」。保留占位后位置与尺寸都不变，展开
+        时连线也不需要重算。
+
+        class 挂在复用同一个元素上，所以换方向 / 换肤触发的 `refresh()`
+        不会把它清掉。
+      */
+      .mind-map-canvas .map-container.mm-root-collapsed me-nodes > *:not(me-root) {
+        visibility: hidden;
+      }
+
+      /*
+        节点上的 +/- 折叠按钮（右键菜单里的折叠项已移除，改到这里）。
+        绝对定位、不参与布局，所以不会干扰渲染库的尺寸测量与连线计算；
+        渲染库给 `me-tpc > *` 统一 pointer-events:none，这里要拿回来。
+      */
+      .mind-map-canvas me-tpc > .mm-collapse-toggle {
+        position: absolute;
+        top: 50%;
+        right: -9px;
+        transform: translateY(-50%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        padding: 0;
+        border: 1px solid var(--mm-border);
+        border-radius: 50%;
+        background: var(--mm-panel-bg);
+        color: var(--mm-text);
+        font: inherit;
+        font-size: 12px;
+        line-height: 1;
+        cursor: pointer;
+        pointer-events: auto;
+        z-index: 6;
+        opacity: 0.85;
+        transition:
+          opacity 0.15s,
+          border-color 0.15s,
+          color 0.15s;
+      }
+      .mind-map-canvas me-tpc > .mm-collapse-toggle:hover {
+        opacity: 1;
+        border-color: var(--color-primary);
+        color: var(--color-primary);
+      }
+      /* 左侧主题（lhs）的按钮贴在左边，否则会盖住连线 */
+      .mind-map-canvas .lhs me-tpc > .mm-collapse-toggle {
+        right: auto;
+        left: -9px;
+      }
+
+      /* 选中框颜色跟主题走（渲染库默认的 --selected 在内核里被改过） */
+      #canvas .map-container .selected {
+        outline-color: var(--color-primary);
+      }
+
+      /*
+        查找命中标记。
+        用 box-shadow 而不是 outline：选中态已经占用了 outline，两套会打架；
+        也不能用背景色：彩虹分支把填充色写在内联 style 上，class 里的压不过它。
+      */
+      .mind-map-canvas me-tpc.is-search-match {
+        box-shadow: 0 0 0 2px var(--color-warning);
+      }
+      .mind-map-canvas me-tpc.is-search-match-current {
+        box-shadow:
+          0 0 0 3px var(--color-primary),
+          0 0 12px rgb(59 130 246 / 0.45);
+      }
+
+      /* —— 拖拽（自带手势，渲染库内建拖拽在 Electron 里不生效） —— */
+      .mm-drag-ghost {
+        position: absolute;
+        z-index: 18;
+        max-width: 220px;
+        padding: 4px 10px;
+        transform: translate(-50%, -140%);
+        border: 1px solid var(--color-primary);
+        border-radius: var(--radius-md);
+        background-color: var(--color-bg-primary);
+        color: var(--color-text);
+        font-size: var(--ui-font-size);
+        line-height: 1.5;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        box-shadow: 0 8px 20px rgb(0 0 0 / 0.18);
+        opacity: 0.94;
+        pointer-events: none;
+      }
+      .mm-drag-ghost[hidden] {
+        display: none;
+      }
+      /* 拖拽源降低存在感，让落点更清楚 */
+      .mind-map-canvas me-tpc.is-drag-source {
+        opacity: 0.45;
+      }
+      /* 落点提示：中间 = 成为子主题，上下边缘 = 插到前/后 */
+      .mind-map-canvas me-tpc.is-drop-in {
+        outline: 2px solid var(--color-primary);
+        outline-offset: 2px;
+      }
+      .mind-map-canvas me-tpc.is-drop-before {
+        box-shadow: inset 0 2px 0 0 var(--color-primary);
+      }
+      .mind-map-canvas me-tpc.is-drop-after {
+        box-shadow: inset 0 -2px 0 0 var(--color-primary);
+      }
+      /* 拖动的手感：悬停用默认箭头，按住显示「可抓取」 */
+      .mind-map-canvas me-parent {
+        cursor: default;
+      }
+      .mind-map-canvas me-tpc:active {
+        cursor: move;
+      }
+      .mind-map-canvas #input-box {
+        cursor: text;
+      }
+
+      /* —— 节点富内容 —— */
+      .mm-attachments {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-top: 8px;
+        max-width: 260px;
+        /* 渲染库给 `me-tpc > *` 统一 pointer-events:none，卡片的点击要拿回来 */
+        pointer-events: auto;
+      }
+      .mm-attachment {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--mm-border);
+        background: var(--mm-panel-bg);
+        color: var(--mm-text);
+        font: inherit;
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .mm-attachment:hover {
+        border-color: var(--color-primary);
+      }
+      .mm-attachment__glyph {
+        flex: 0 0 auto;
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--mm-text-muted);
+      }
+      .mm-attachment__name {
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mm-attachment__size {
+        flex: 0 0 auto;
+        color: var(--mm-text-muted);
+        font-size: 11px;
+      }
+      /*
+        节点图片由渲染库自己画（`nodeObj.image`），这里只管别让它撑破布局：
+        mind-elixir 写的是内联 width/height，超出画布卡片时按 max-width 收窄。
+      */
+      .mind-map-canvas me-tpc img {
+        display: block;
+        max-width: 240px;
+        height: auto;
+        border-radius: 6px;
+      }
+
+      /* —— 富内容输入面板 —— */
+      .mm-prompt-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.32);
+      }
+      .mm-prompt {
+        width: min(360px, 86vw);
+        padding: 16px;
+        border-radius: 10px;
+        background: var(--mm-canvas-bg);
+        border: 1px solid var(--mm-border);
+        box-shadow: var(--mm-shadow);
+      }
+      .mm-prompt--wide {
+        width: min(460px, 90vw);
+      }
+      .mm-prompt__title {
+        margin: 0 0 10px;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--mm-text);
+      }
+      .mm-prompt__input {
+        display: block;
+        width: 100%;
+        min-height: 30px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--mm-border);
+        background: var(--mm-panel-bg);
+        color: var(--mm-text);
+        font: inherit;
+        font-size: 13px;
+        resize: vertical;
+      }
+      textarea.mm-prompt__input {
+        min-height: 108px;
+      }
+      .mm-prompt__input:focus {
+        outline: none;
+        border-color: var(--color-primary);
+      }
+      .mm-prompt__error {
+        margin: 8px 0 0;
+        font-size: 12px;
+        color: #c92a2a;
+      }
+      .mm-prompt__actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .mm-btn {
+        padding: 5px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--mm-border);
+        background: transparent;
+        color: var(--mm-text);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .mm-btn:hover {
+        border-color: var(--color-primary);
+      }
+      .mm-btn--primary {
+        background: var(--color-primary);
+        border-color: var(--color-primary);
+        color: #ffffff;
+      }
+      .mm-btn--danger {
+        padding: 2px 8px;
+        color: #c92a2a;
+        border-color: rgba(201, 42, 42, 0.35);
+      }
+      .mm-attachment-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        max-height: 280px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .mm-attachment-list__row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--mm-border);
+        font-size: 12px;
+      }
+      .mm-attachment-list__name {
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mm-attachment-list__size,
+      .mm-attachment-list__empty {
+        color: var(--mm-text-muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div class="mm-body">
+        <div class="mm-main">
+          <div
+            id="repair"
+            class="mm-repair"
+            role="status"
+            hidden
+          >
+            <div class="mm-repair-body">
+              <p class="mm-repair-title">
+                已自动修复文件中的问题
+              </p>
+              <ul
+                id="repair-list"
+                class="mm-repair-list"
+              ></ul>
+            </div>
+            <button
+              id="repair-close"
+              class="mm-action mm-repair-close"
+              type="button"
+            >
+              知道了
+            </button>
+          </div>
+          <div
+            id="find-panel"
+            class="mm-find"
+            hidden
+          >
+            <div class="mm-find-row">
+              <input
+                id="find-input"
+                class="mm-find-input"
+                type="text"
+                placeholder="查找"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button
+                id="find-prev"
+                class="mm-find-btn"
+                type="button"
+                title="上一个"
+                aria-label="上一个"
+              >
+                ↑
+              </button>
+              <button
+                id="find-next"
+                class="mm-find-btn"
+                type="button"
+                title="下一个"
+                aria-label="下一个"
+              >
+                ↓
+              </button>
+              <span
+                id="find-count"
+                class="mm-find-count"
+              >0/0</span>
+              <button
+                id="find-close"
+                class="mm-find-btn"
+                type="button"
+                title="关闭"
+                aria-label="关闭"
+              >
+                ×
+              </button>
+            </div>
+            <label class="mm-find-options">
+              <input
+                id="find-case"
+                type="checkbox"
+              />
+              <span>区分大小写</span>
+            </label>
+          </div>
+          <div class="mm-viewport">
+            <div id="canvas"></div>
+          </div>
+        </div>
+        <aside
+          id="inspector"
+          class="mm-inspector"
+          aria-label="主题属性"
+        >
+          <div
+            class="mm-tabs"
+            role="tablist"
+            aria-label="思维导图面板"
+          >
+            <button
+              id="tab-properties"
+              class="mm-tab is-active"
+              type="button"
+              role="tab"
+              data-tab="properties"
+              aria-selected="true"
+            >
+              属性
+            </button>
+            <button
+              id="tab-canvas"
+              class="mm-tab"
+              type="button"
+              role="tab"
+              data-tab="canvas"
+              aria-selected="false"
+            >
+              画布
+            </button>
+          </div>
+          <div
+            id="panel-properties"
+            class="mm-panel"
+            role="tabpanel"
+            aria-label="属性"
+          >
+            <div
+              id="inspector-empty"
+              class="mm-empty"
+            >
+              <p class="mm-empty-title">
+                未选中主题
+              </p>
+              <p class="mm-empty-hint">
+                在左侧画布上点选一个主题，即可在这里修改文字、备注和分支颜色。
+              </p>
+            </div>
+            <div
+              id="inspector-body"
+              class="mm-inspector-body"
+              hidden
+            >
+              <p
+                id="inspector-meta"
+                class="mm-meta"
+              ></p>
+              <section class="mm-section">
+                <label
+                  class="mm-label"
+                  for="inspector-text"
+                >主题文字</label>
+                <textarea
+                  id="inspector-text"
+                  class="mm-input"
+                  rows="2"
+                  spellcheck="false"
+                  placeholder="输入主题文字"
+                ></textarea>
+                <div class="mm-actions">
+                  <button
+                    id="inspector-save-text"
+                    class="mm-action is-primary"
+                    type="button"
+                    disabled
+                  >
+                    保存文字
+                  </button>
+                </div>
+              </section>
+              <section class="mm-section">
+                <label
+                  class="mm-label"
+                  for="inspector-note"
+                >备注</label>
+                <textarea
+                  id="inspector-note"
+                  class="mm-input is-note"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder="补充说明、待办、链接…"
+                ></textarea>
+                <div class="mm-actions">
+                  <button
+                    id="inspector-save-note"
+                    class="mm-action is-primary"
+                    type="button"
+                    disabled
+                  >
+                    保存备注
+                  </button>
+                  <button
+                    id="inspector-delete-note"
+                    class="mm-action"
+                    type="button"
+                    disabled
+                  >
+                    删除备注
+                  </button>
+                </div>
+              </section>
+              <section
+                id="inspector-colors-section"
+                class="mm-section"
+              >
+                <p class="mm-label">
+                  分支颜色
+                </p>
+                <p
+                  id="inspector-mono-hint"
+                  class="mm-hint"
+                  hidden
+                >
+                  当前为单色模式，开启彩虹分支后各分支才会使用不同颜色。
+                </p>
+                <div
+                  id="inspector-colors"
+                  class="mm-colors"
+                ></div>
+                <p
+                  id="inspector-color-hint"
+                  class="mm-hint"
+                ></p>
+              </section>
+            </div>
+          </div>
+          <div
+            id="panel-canvas"
+            class="mm-panel"
+            role="tabpanel"
+            aria-label="画布"
+            hidden
+          >
+            <p class="mm-hint">
+              缩放、适应画布、折叠展开、彩虹分支与结构方向。这些操作作用于整张导图，不需要先选中主题。
+            </p>
+            <div class="mm-controls">
+              <div class="mm-controls-group">
+                <span class="mm-controls-label">视图</span>
+                <button
+                  id="fit-view"
+                  class="mm-control"
+                  type="button"
+                  title="适应画布：缩放到能看见整张导图"
+                >
+                  适应
+                </button>
+                <button
+                  id="center-view"
+                  class="mm-control"
+                  type="button"
+                  title="回到中心主题"
+                >
+                  居中
+                </button>
+              </div>
+              <div class="mm-controls-group">
+                <span class="mm-controls-label">折叠</span>
+                <button
+                  id="collapse-all"
+                  class="mm-control"
+                  type="button"
+                  title="折叠全部子主题"
+                >
+                  折叠
+                </button>
+                <button
+                  id="expand-all"
+                  class="mm-control"
+                  type="button"
+                  title="展开全部子主题"
+                >
+                  展开
+                </button>
+              </div>
+              <div class="mm-controls-group">
+                <span class="mm-controls-label">配色</span>
+                <button
+                  id="toggle-rainbow"
+                  class="mm-control is-active"
+                  type="button"
+                  aria-pressed="true"
+                  title="彩虹分支：已开启，点击改为单色"
+                >
+                  彩虹分支
+                </button>
+              </div>
+              <div
+                class="mm-controls-group"
+                role="group"
+                aria-label="导出为图片"
+              >
+                <span class="mm-controls-label">导出</span>
+                <button
+                  id="export-png"
+                  class="mm-control"
+                  type="button"
+                  title="导出为 PNG 图片（2 倍分辨率）"
+                >
+                  PNG
+                </button>
+                <button
+                  id="export-svg"
+                  class="mm-control"
+                  type="button"
+                  title="导出为 SVG 矢量图（可放大不失真）"
+                >
+                  SVG
+                </button>
+              </div>
+              <div
+                class="mm-controls-group"
+                role="group"
+                aria-label="结构方向"
+              >
+                <span class="mm-controls-label">结构</span>
+                <button
+                  id="dir-left"
+                  class="mm-control"
+                  type="button"
+                  title="向左展开"
+                >
+                  左
+                </button>
+                <button
+                  id="dir-side"
+                  class="mm-control"
+                  type="button"
+                  title="左右双向展开"
+                >
+                  双
+                </button>
+                <button
+                  id="dir-right"
+                  class="mm-control"
+                  type="button"
+                  title="向右展开"
+                >
+                  右
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <script src="../vendor/mind-elixir/MindElixir.iife.js"></script>
+    <script type="module" src="./web/dist/main.js"></script>
+  </body>
+</html>

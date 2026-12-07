@@ -18,7 +18,7 @@ import { findCodeLanguage } from '../../utils/editor-language'
 import { readFormatStateFromCodeMirror } from '../../utils/editor-format-state'
 import { publishEditorFormatState } from '../../types/editor-format-state'
 import { formatCode, isFormattable } from '../../utils/formatters'
-import { requestDialog } from '../../utils/dialog'
+import { notifyError } from '../../stores/notification'
 import { useEditorFontZoom } from '../../composables/useEditorFontZoom'
 import { restoreScroll, saveScrollPosition as writeScrollPosition, scrollRestoreTarget } from '../../utils/editor-scroll'
 import EditorContextMenu from '../common/EditorContextMenu.vue'
@@ -350,8 +350,14 @@ function activeFileName(): string {
 /** 超过该大小则跳过格式化，避免阻塞主线程 */
 const MAX_FORMAT_SIZE = 2 * 1024 * 1024
 
+/**
+ * 格式化相关的失败提示。
+ *
+ * 统一走全局 Toast：早先是单按钮模态框，用户必须点「确定」才能继续；这类
+ * 失败不需要决策，弹 Toast 更轻，也不会打断正在进行的编辑。
+ */
 function showDialog(title: string, message: string, detail?: string): void {
-  void requestDialog({ title, message, detail, buttons: [{ label: '确定', value: 0, primary: true }] })
+  notifyError(`${title}：${message}`, detail)
 }
 
 /**

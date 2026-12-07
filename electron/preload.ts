@@ -24,6 +24,8 @@ import type {
 } from './sync/types'
 import type { XmindImportWarnings } from '../shared/mindmap/xmind'
 import type { FileLinkRecord, GraphPayload } from '../shared/graph/types'
+import type { PluginScanResult } from './plugins/handlers'
+import type { PluginManifest } from '../shared/plugins/manifest'
 
 export type { UpdateInfoPayload, UpdateProgressPayload }
 
@@ -87,6 +89,13 @@ export interface MdxOpenResult {
    * 渲染层据此把 `assets/images/x.png` 换成可加载的 URL。
    */
   assetMap?: Record<string, string>
+  /**
+   * 思维导图容器解压后的临时目录。
+   *
+   * `assetMap` 为空（还没插过图片/附件）时它是「这个包已经打开」的唯一证据，
+   * 少了它插件会以为文档没保存、拒绝插入第一张图。
+   */
+  assetRoot?: string
 }
 
 /** 「另存为」时可显式告知的文档格式（用于尚未落盘的新文档） */
@@ -155,6 +164,8 @@ export interface ElectronAPI {
      * 新容器的图片/附件都在这里，渲染层据此刷新标签的资源表。
      */
     assetMap?: Record<string, string>
+    /** 新容器的解压目录（assetMap 为空时也要能继续插入资源） */
+    assetRoot?: string
   }>
   closeFile: (filePath?: string) => Promise<{ success: boolean; error?: string }>
   /**
@@ -168,18 +179,6 @@ export interface ElectronAPI {
     format: 'png' | 'svg',
     data: Uint8Array
   ) => Promise<{ success: boolean; data?: string; error?: string }>
-  /**
-   * 图表编辑器依赖的 draw.io webapp 是否就位。
-   *
-   * 打包后它在 `process.resourcesPath/drawio`，渲染层自己拼不出这个路径，
-   * 所以由主进程回答；`packaged` 决定缺失提示是「安装包不完整」还是
-   * 「开发环境跑一次 pnpm run fetch:drawio」——普通用户不该看到构建命令。
-   */
-  getDiagramSupport: () => Promise<{
-    success: boolean
-    data?: { available: boolean; root: string; scheme: string; host: string; packaged: boolean }
-    error?: string
-  }>
   /**
    * 把应用主题同步成系统级暗色偏好（`nativeTheme.themeSource`）。
    *
@@ -263,6 +262,21 @@ export interface ElectronAPI {
     absolutePath: string,
     suggestedName?: string
   ) => Promise<{ success: boolean; data?: string; error?: string }>
+  /**
+   * 按包内路径解析解压目录里的绝对路径（宿主内部用）。
+   *
+   * 插件只认包内路径（`assets/...`），这条通道让宿主把它落到真实文件上，
+   * 且**不把绝对路径回给插件**。
+   */
+  resolveMindMapAsset: (
+    documentPath: string,
+    packPath: string
+  ) => Promise<{ success: boolean; data?: { absolutePath: string }; error?: string }>
+  /** 按包内路径移除解压目录里的资源（不碰原包，保存时才真正从容器里消失） */
+  removeMindMapAsset: (
+    documentPath: string,
+    packPath: string
+  ) => Promise<{ success: boolean; error?: string }>
   addImage: (
     filename: string,
     mimeType: string,
@@ -378,7 +392,6 @@ export interface ElectronAPI {
   ping: () => Promise<string>
   getVersion: () => Promise<string>
   getPlatform: () => Promise<string>
-  getUserGuidePath: () => Promise<{ success: boolean; data?: string; error?: string }>
 
   // 对话框
   showOpenDialog: (
@@ -482,6 +495,93 @@ export interface ElectronAPI {
     error?: string
   }>
 
+  // 插件
+  /** 扫描内置与用户插件目录；坏掉的插件进列表并带错误码，不阻断其他插件 */
+  listPlugins: () => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 启用/禁用插件，返回最新列表 */
+  setPluginEnabled: (
+    id: string,
+    enabled: boolean
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 在文件管理器中定位插件目录 */
+  revealPlugin: (id: string) => Promise<{ success: boolean; error?: string }>
+  /** 重新扫描插件目录，返回最新列表 */
+  reloadPlugins: () => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 为插件签发资产 URL（token 只在主进程签，渲染层拿不到任意路径） */
+  signPluginAsset: (input: {
+    pluginId: string
+    tabId: string
+    /** 单文件根：文件绝对路径（与 `root` 二选一） */
+    path?: string
+    /** 容器根：解压后的临时目录（与 `path` 二选一） */
+    root?: string
+    /** 放行清单；容器根必填 */
+    allow: string[]
+    /** 容器根的入口（包内相对路径） */
+    entry?: string
+  }) => Promise<{ success: boolean; data?: { url: string }; error?: string }>
+
+  /* -------- 插件系统能力：剪贴板 / 外部链接 / 用户选文件 -------- */
+  pluginWriteClipboard: (text: string) => Promise<{ success: boolean; error?: string }>
+  pluginOpenExternal: (url: string) => Promise<{ success: boolean; error?: string }>
+  /**
+   * 弹系统对话框让用户选一个文件。返回的是**绝对路径**，只能留在宿主内部——
+   * 交给插件前必须换成不透明 token（见 `PluginSystemApi.pickFile`）。
+   */
+  pluginPickFile: (input: {
+    mode?: 'open' | 'save'
+    filters?: Array<{ name: string; extensions: string[] }>
+    suggestedName?: string
+  }) => Promise<{
+    success: boolean
+    data?: { canceled: boolean; path: string | null }
+    error?: string
+  }>
+
+  /* -------- 插件生态：安装 / 卸载 / 授权 / 审计 -------- */
+  /** 打开文件框 → 预检并暂存；返回待确认信息 */
+  installPlugin: () => Promise<{
+    success: boolean
+    data?: {
+      canceled: boolean
+      pendingId?: string
+      manifest?: PluginManifest
+      formats?: string[]
+      existing?: { version: string }
+    }
+    error?: string
+  }>
+  /** 确认安装（渲染层已过标签门禁） */
+  confirmPluginInstall: (
+    pendingId: string
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 取消安装，丢弃暂存 */
+  cancelPluginInstall: (pendingId: string) => Promise<{ success: boolean }>
+  /** 卸载未审核插件 */
+  uninstallPlugin: (
+    id: string
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 设置/清除单个能力授权 */
+  setPluginGrant: (
+    id: string,
+    capability: string,
+    value: 'always' | 'denied' | null
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 清空该插件全部授权 */
+  resetPluginGrants: (
+    id: string
+  ) => Promise<{ success: boolean; data?: PluginScanResult; error?: string }>
+  /** 在文件管理器中定位审计日志 */
+  revealPluginAudit: () => Promise<{ success: boolean; error?: string }>
+  /** 上报一条审计事件 */
+  auditPlugin: (entry: {
+    pluginId: string
+    action: 'install' | 'uninstall' | 'grant' | 'deny' | 'asset-denied' | 'load-error'
+    result: string
+    tabId?: string
+    detail?: string
+  }) => Promise<{ success: boolean }>
+
   // 自动更新
   checkForUpdates: () => Promise<{ success: boolean; error?: string }>
   downloadUpdate: () => Promise<{ success: boolean; error?: string }>
@@ -560,7 +660,6 @@ const api: ElectronAPI = {
   closeFile: (filePath?) => ipcRenderer.invoke(IPC_CHANNELS.FILE.CLOSE, filePath),
   exportMindMapImage: (title, format, data) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILE.EXPORT_IMAGE, title, format, data),
-  getDiagramSupport: () => ipcRenderer.invoke(IPC_CHANNELS.DIAGRAM.INFO),
   setThemeSource: (source) => ipcRenderer.invoke(IPC_CHANNELS.THEME.SET_SOURCE, source),
   getRecentFiles: () => ipcRenderer.invoke(IPC_CHANNELS.FILE.RECENT),
   addRecentFile: (filePath, type) =>
@@ -597,6 +696,10 @@ const api: ElectronAPI = {
     ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.OPEN_ASSET, absolutePath),
   saveMindMapAssetAs: (absolutePath, suggestedName?) =>
     ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.SAVE_ASSET_AS, absolutePath, suggestedName),
+  resolveMindMapAsset: (documentPath, packPath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.RESOLVE_ASSET, documentPath, packPath),
+  removeMindMapAsset: (documentPath, packPath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MINDMAP.REMOVE_ASSET, documentPath, packPath),
   addImage: (filename, mimeType, data, options?, filePath?) =>
     ipcRenderer.invoke(IPC_CHANNELS.MDX.ADD_IMAGE, filename, mimeType, data, options, filePath),
   getImage: (imagePath, filePath?) =>
@@ -642,7 +745,6 @@ const api: ElectronAPI = {
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.APP.PING),
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.APP.GET_VERSION),
   getPlatform: () => ipcRenderer.invoke(IPC_CHANNELS.APP.GET_PLATFORM),
-  getUserGuidePath: () => ipcRenderer.invoke(IPC_CHANNELS.APP.GET_USER_GUIDE_PATH),
 
   // 对话框
   showOpenDialog: (options) => ipcRenderer.invoke(IPC_CHANNELS.DIALOG.SHOW_OPEN, options),
@@ -745,6 +847,32 @@ const api: ElectronAPI = {
   refreshGraphFile: (root, relativePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.GRAPH.REFRESH_FILE, root, relativePath),
   createGraphLink: (input) => ipcRenderer.invoke(IPC_CHANNELS.GRAPH.CREATE_LINK, input),
+
+  // 插件
+  listPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.LIST),
+  setPluginEnabled: (id: string, enabled: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.ENABLE, { id, enabled }),
+  revealPlugin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.REVEAL, id),
+  reloadPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.RELOAD),
+  signPluginAsset: (input) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.ASSET_URL, input),
+  pluginWriteClipboard: (text) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.CLIPBOARD_WRITE, text),
+  pluginOpenExternal: (url) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.OPEN_EXTERNAL, url),
+  pluginPickFile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.CAPABILITY.PICK_FILE, input),
+
+  // 插件生态：安装 / 卸载 / 授权 / 审计
+  installPlugin: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.INSTALL),
+  confirmPluginInstall: (pendingId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.INSTALL_CONFIRM, { pendingId }),
+  cancelPluginInstall: (pendingId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.INSTALL_CANCEL, { pendingId }),
+  uninstallPlugin: (id) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.UNINSTALL, { id }),
+  setPluginGrant: (id, capability, value) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.GRANT_SET, { id, capability, value }),
+  resetPluginGrants: (id) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.GRANT_RESET, { id }),
+  revealPluginAudit: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.REVEAL_AUDIT),
+  auditPlugin: (entry) => ipcRenderer.invoke(IPC_CHANNELS.PLUGIN.AUDIT, entry),
 
   // 自动更新
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE.CHECK),

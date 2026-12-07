@@ -7,18 +7,20 @@ import {
   createEmptyDiagramXml,
   countDiagramCells
 } from '../../../shared/diagram/document'
-import { flushDiagramEdits } from '../../utils/diagram/flush'
+import { flushDocumentEdits } from '../../utils/documents/flush'
 import { markdownToMindMapJson } from '../../../shared/mindmap/markdown'
 import { extractMindMapOutline } from '../../../shared/mindmap/outline'
 import { parseMindMap, countMindMapText, serializeMindMap } from '../../utils/mindmap/schema'
-import { getMindMapImageBuilder, type MindMapImageFormat } from '../../utils/mindmap/export-bridge'
+import type { MindMapImageFormat } from '../../types/mindmap'
 import type { DocumentFormat, MdxDocument } from '../../types/mdx'
 import { createMdxDocument, isMarkdownFileName } from '../../types/mdx'
 import { loadSessionState, saveSessionState } from '../session'
 import { useAiStore } from '../ai'
 import { useWorkspaceStore } from '../workspace'
 import { requestDialog } from '../../utils/dialog'
+import { notifyError, notifyWarning } from '../notification'
 import { requestPrompt } from '../../utils/prompt'
+import { decodeDataUrlBytes } from '../../utils/data-url'
 import { validateWindowsFileName } from '../../utils/windows-filename'
 import type { FileInfo, EditorMode, EditorSelectionSnapshot, RecentItem, TabInfo } from './types'
 import { createTabState, createTabOps } from './tabs'
@@ -30,6 +32,36 @@ import { createExternalWatch } from './external-watch'
 
 /** HTML 文件后缀：走独立的「源码/预览」切换，不参与 Markdown 编辑模式 */
 const HTML_FILE_RE = /\.html?$/i
+
+/**
+ * 内核菜单栏「导出 → PNG / SVG」的请求班车。
+ *
+ * 导图现在是插件编辑器，画布 DOM 在它的 iframe 里，只有插件能出图。内核不持有
+ * 插件实例，所以用一个同步派发的窗口事件请当前挂载的 `PluginEditorHost` 代劳，
+ * 结果原地写进 `detail.result`。
+ */
+export interface PluginExportImageRequest {
+  tabId: string
+  format: MindMapImageFormat
+  /** 监听方填回；没人接或出图失败就留在 `null` */
+  result: { dataUrl: string; format: 'png' | 'svg' } | null
+  /** 监听方填回的失败原因（拿不到图时给用户看的那一句） */
+  error: string | null
+  /**
+   * 监听方填回的在途任务。
+   *
+   * 出图必须等插件跨 iframe 往返一次（`channel.invoke`），**不能同步填 `result`**，
+   * 所以派发之后必须先 `await detail.pending` 再读 `result`。早先漏了这一步，
+   * 菜单栏导出永远读到 `null`，报「思维导图还没准备好」。
+   */
+  pending: Promise<void> | null
+}
+
+/** 一张图落盘的结果：取消不是失败，不该弹错误框 */
+export type MindMapImageSaveResult =
+  | { ok: true }
+  | { ok: false; reason: 'cancel' }
+  | { ok: false; reason: 'failed'; message: string }
 
 /**
  * 文件状态管理 Store
@@ -476,11 +508,7 @@ export const useFileStore = defineStore('file', () => {
     error.value = null
 
     if (tabs.value.length >= maxOpenTabs.value) {
-      await requestDialog({
-        title: '已达标签上限',
-        message: `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`,
-        buttons: [{ label: '知道了', value: 0, primary: true }]
-      })
+      notifyWarning('已达标签上限', `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`)
       return false
     }
 
@@ -500,11 +528,10 @@ export const useFileStore = defineStore('file', () => {
       try {
         const created = await folder.createFile(folderPath, name)
         if (!created) {
-          await requestDialog({
-            title: `${spec.label}失败`,
-            message: error.value || `无法创建“${name}”，请检查名称是否已存在或文件夹是否可写`,
-            buttons: [{ label: '确定', value: 0, primary: true }]
-          })
+          notifyError(
+            `${spec.label}失败`,
+            error.value || `无法创建“${name}”，请检查名称是否已存在或文件夹是否可写`
+          )
         }
         return created
       } catch (err) {
@@ -676,11 +703,7 @@ export const useFileStore = defineStore('file', () => {
           options?.preview === true ? tabs.value.find((tab) => tab.isPreview) : undefined
         if (tabs.value.length >= maxOpenTabs.value && !previewTab) {
           if (!options?.silentLimit) {
-            await requestDialog({
-              title: '已达标签上限',
-              message: `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`,
-              buttons: [{ label: '知道了', value: 0, primary: true }]
-            })
+            notifyWarning('已达标签上限', `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`)
           }
           isLoading.value = false
           return false
@@ -705,6 +728,12 @@ export const useFileStore = defineStore('file', () => {
         // 思维导图是容器：把包内路径 → 临时目录绝对路径的表带上，图片才显示得出来
         if (format === 'mindmap') {
           tab.mindMapAssets = (result.data.assetMap as Record<string, string> | undefined) ?? {}
+          tab.mindMapAssetRoot = result.data.assetRoot as string | undefined
+        }
+        // `.mdx` 也是容器：同一套资产表，供插件只读访问图片/附件
+        if (format === 'mdx') {
+          tab.mdxAssets = (result.data.assetMap as Record<string, string> | undefined) ?? {}
+          tab.mdxAssetRoot = result.data.assetRoot as string | undefined
         }
         tab.fileInfo = {
           path: fPath,
@@ -748,15 +777,7 @@ export const useFileStore = defineStore('file', () => {
    * 动作，失败要当场说清原因。
    */
   async function reportSaveFailure(message: string): Promise<void> {
-    try {
-      await requestDialog({
-        title: '保存失败',
-        message,
-        buttons: [{ label: '知道了', value: 0, primary: true }]
-      })
-    } catch {
-      /* 弹窗本身失败不影响返回值 */
-    }
+    notifyError('保存失败', message)
   }
 
   async function saveFile(): Promise<boolean> {
@@ -781,7 +802,7 @@ export const useFileStore = defineStore('file', () => {
 
       // 图表改动经 autosave 异步回传，写盘前先让编辑器把最新模型同步进来
       if (tab.fileInfo?.format === 'diagram') {
-        await flushDiagramEdits(tab.id)
+        await flushDocumentEdits(tab.id)
       }
 
       const savedContent = tab.content
@@ -848,7 +869,7 @@ export const useFileStore = defineStore('file', () => {
       }
 
       if (tab.fileInfo?.format === 'diagram') {
-        await flushDiagramEdits(tab.id)
+        await flushDocumentEdits(tab.id)
       }
 
       const savedContent = tab.content
@@ -908,6 +929,9 @@ export const useFileStore = defineStore('file', () => {
          */
         if (savedFormat === 'mindmap' && result.assetMap) {
           tab.mindMapAssets = { ...result.assetMap }
+        }
+        if (savedFormat === 'mindmap' && result.assetRoot) {
+          tab.mindMapAssetRoot = result.assetRoot
         }
         await loadRecentFiles()
         await writeRecoverySnapshot()
@@ -1257,11 +1281,7 @@ export const useFileStore = defineStore('file', () => {
         }
 
         if (tabs.value.length >= maxOpenTabs.value) {
-          await requestDialog({
-            title: '已达标签上限',
-            message: `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`,
-            buttons: [{ label: '知道了', value: 0, primary: true }]
-          })
+          notifyWarning('已达标签上限', `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`)
           return false
         }
 
@@ -1323,11 +1343,7 @@ export const useFileStore = defineStore('file', () => {
         }
 
         if (tabs.value.length >= maxOpenTabs.value) {
-          await requestDialog({
-            title: '已达标签上限',
-            message: `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`,
-            buttons: [{ label: '知道了', value: 0, primary: true }]
-          })
+          notifyWarning('已达标签上限', `最多同时打开 ${maxOpenTabs.value} 个标签，请先关闭一些标签。`)
           return false
         }
 
@@ -1539,11 +1555,86 @@ export const useFileStore = defineStore('file', () => {
   }
 
   /**
+   * 把一张已经出好的图落盘（弹保存框 → 写文件），**不限制文档类型**。
+   *
+   * 插件 `export.image` 是共用的：思维导图与图表插件都在用，标题按当前标签的
+   * 文件名去掉扩展名（主进程还会再归一一次），失败话术与「用户取消」的判定
+   * 只在这里维护一份——早先图表那条只剥 `.drawio`，与菜单栏的规则并不一致。
+   */
+  async function saveExportedImage(
+    format: MindMapImageFormat,
+    bytes: Uint8Array
+  ): Promise<MindMapImageSaveResult> {
+    if (!window.electronAPI) return { ok: false, reason: 'failed', message: 'Electron API 不可用' }
+
+    const tab = activeTab.value
+    if (!tab) return { ok: false, reason: 'failed', message: '没有打开的文档' }
+    if (!bytes || bytes.byteLength === 0) {
+      return { ok: false, reason: 'failed', message: '导出的图片数据无效' }
+    }
+
+    const title = (tab.fileInfo?.name ?? '图片').replace(/\.[^.]+$/, '') || '图片'
+    try {
+      const result = await window.electronAPI.exportMindMapImage(title, format, bytes)
+      if (result.success) return { ok: true }
+      // 取消不是失败：与原生保存框一致，不弹错误提示
+      if (result.error === '用户取消') return { ok: false, reason: 'cancel' }
+      return { ok: false, reason: 'failed', message: result.error || '导出失败' }
+    } catch (err) {
+      return {
+        ok: false,
+        reason: 'failed',
+        message: err instanceof Error ? err.message : '导出失败'
+      }
+    }
+  }
+
+  /** 思维导图专用：先校验标签类型，再走同一条落盘链路 */
+  async function saveMindMapImage(
+    format: MindMapImageFormat,
+    bytes: Uint8Array
+  ): Promise<MindMapImageSaveResult> {
+    const tab = activeTab.value
+    if (!tab) return { ok: false, reason: 'failed', message: '没有打开的文档' }
+    if (tab.fileInfo?.format !== 'mindmap') {
+      return { ok: false, reason: 'failed', message: '只有思维导图可以导出为图片' }
+    }
+    return saveExportedImage(format, bytes)
+  }
+
+  /** 插件右键菜单导出：data URL → 字节 → 同一条落盘链路（图表插件也走这里） */
+  async function saveExportedImageDataUrl(
+    dataUrl: string,
+    format: MindMapImageFormat
+  ): Promise<MindMapImageSaveResult> {
+    const bytes = decodeDataUrlBytes(dataUrl)
+    if (!bytes) return { ok: false, reason: 'failed', message: '导出的图片数据无效' }
+    return saveExportedImage(format, bytes)
+  }
+
+  /** 思维导图右键菜单导出：data URL 版本，带标签类型校验 */
+  async function saveMindMapImageDataUrl(
+    dataUrl: string,
+    format: MindMapImageFormat
+  ): Promise<MindMapImageSaveResult> {
+    const bytes = decodeDataUrlBytes(dataUrl)
+    if (!bytes) return { ok: false, reason: 'failed', message: '导出的图片数据无效' }
+    return saveMindMapImage(format, bytes)
+  }
+
+  /**
    * 把当前思维导图导出成图片（PNG / SVG）。
    *
    * 图片只能从**正在渲染的 DOM** 里取（颜色、连线、折叠状态都在 DOM 上），
-   * 因此真正的出图交给 `MindMapEditor` 登记的构建器，store 只负责
-   * 「检查标签类型 → 拿字节 → 弹保存框 → 落盘」这条统一链路。
+   * 而导图现在是插件 `inkase.mindmap`，DOM 住在它的 iframe 里。所以流程是：
+   * 内核发 `inkase:plugin-export-image` 事件 → 挂载中的 `PluginEditorHost`
+   * 让插件出图并回传 data URL → 这里解码、弹保存框、落盘。
+   *
+   * 不用「登记回调」而是走事件：同一个标签换插件/换编辑器时，登记表要处理失效与
+   * 清理，而监听方天生随组件挂载/卸载，不存在「导图关了还回调进旧实例」。
+   *
+   * **派发后必须等 `detail.pending`**：出图要跨 iframe 走一趟通道，监听方填
+   * `result` 是异步的；同步读只会读到 `null`。
    *
    * 与「另存为」不同：导出只是写出一份快照，导图标签仍指向原 `.inkmind`。
    */
@@ -1567,19 +1658,37 @@ export const useFileStore = defineStore('file', () => {
         return false
       }
 
-      const builder = getMindMapImageBuilder()
-      if (!builder) {
-        error.value = '思维导图还没准备好，请稍后重试'
+      // 事件监听天生随组件挂载/卸载，不存在「导图关了还回调进旧实例」。
+      const detail: PluginExportImageRequest = {
+        tabId: tab.id,
+        format,
+        result: null,
+        error: null,
+        pending: null
+      }
+      window.dispatchEvent(
+        new CustomEvent<PluginExportImageRequest>('inkase:plugin-export-image', { detail })
+      )
+      // 监听方把跨 iframe 的往返挂在 `pending` 上；没有监听方时它是 `null`
+      if (detail.pending) {
+        try {
+          await detail.pending
+        } catch {
+          /* 监听方已把原因写进 detail.error，这里只等它收尾 */
+        }
+      }
+
+      const produced = detail.result
+      if (!produced?.dataUrl) {
+        error.value = detail.error ?? '思维导图还没准备好，请稍后重试'
         return false
       }
 
-      const image = await builder(format)
-      const title = (tab.fileInfo?.name ?? '思维导图').replace(/\.[^.]+$/, '') || '思维导图'
-      const result = await window.electronAPI.exportMindMapImage(title, image.format, image.bytes)
-
-      if (result.success) return true
-      if (result.error === '用户取消') return false
-      error.value = result.error || '导出失败'
+      const imageFormat =
+        produced.format === 'png' || produced.format === 'svg' ? produced.format : format
+      const saved = await saveMindMapImageDataUrl(produced.dataUrl, imageFormat)
+      if (saved.ok) return true
+      if (saved.reason === 'failed') error.value = saved.message
       return false
     } catch (err) {
       error.value = err instanceof Error ? err.message : '导出失败'
@@ -1619,11 +1728,10 @@ export const useFileStore = defineStore('file', () => {
       const summary = result.data.warningsSummary ?? []
       if (summary.length > 0) {
         // 导图已经打开，提示只是告知「有东西没跟过来」，因此不阻断操作
-        await requestDialog({
-          title: '已导入，但有内容被忽略',
-          message: `主题文字与层级已完整保留，以下内容 XMind 与 Inkase 之间暂不支持转换：\n\n${summary.join('\n')}`,
-          buttons: [{ label: '知道了', value: 0, primary: true }]
-        })
+        notifyWarning(
+          '已导入，但有内容被忽略',
+          `主题文字与层级已完整保留，以下内容 XMind 与 Inkase 之间暂不支持转换：\n\n${summary.join('\n')}`
+        )
       }
       return opened
     } catch (err) {
@@ -1797,6 +1905,8 @@ export const useFileStore = defineStore('file', () => {
     // 思维导图 → Markdown 大纲（只写快照，不改标签）
     exportMindMapOutline,
     exportMindMapImage,
+    // 插件右键菜单导出：宿主拿到 data URL 后走同一条落盘链路（图表插件也用）
+    saveExportedImageDataUrl,
     importXmind,
     exportXmind,
     exportTabToPdf: pdf.exportTabToPdf,
