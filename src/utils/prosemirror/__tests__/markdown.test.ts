@@ -315,6 +315,81 @@ describe('Markdown ↔ ProseMirror conversion', () => {
     expect(parseMarkdown(roundtrip).child(0).child(0).child(0).attrs.align).toBe('center')
     expect(parseMarkdown(roundtrip).child(0).child(0).child(1).attrs.align).toBe('right')
   })
+
+  it('serializes adjacent tables as separate GFM tables', () => {
+    const content = '| a | b |\n| --- | --- |\n| c | d |\n\n| e | f |\n| --- | --- |\n| g | h |'
+    const doc = parseMarkdown(content)
+    expect(doc.child(0).type.name).toBe('table')
+    expect(doc.child(1).type.name).toBe('table')
+
+    const roundtrip = serializeMarkdown(doc)
+    expect(roundtrip).toContain('| c | d | \n\n| e | f |')
+
+    const reparsed = parseMarkdown(roundtrip)
+    expect(reparsed.child(0).type.name).toBe('table')
+    expect(reparsed.child(0).childCount).toBe(2)
+    expect(reparsed.child(1).type.name).toBe('table')
+    expect(reparsed.child(1).childCount).toBe(2)
+    expect(reparsed.child(1).child(1).textContent).toBe('gh')
+  })
+
+  it('keeps a paragraph following a table out of the table on roundtrip', () => {
+    const content = '| a | b |\n| --- | --- |\n| c | d |\n\n表格后的正文'
+    const doc = parseMarkdown(content)
+    expect(doc.child(1).type.name).toBe('paragraph')
+
+    const reparsed = parseMarkdown(serializeMarkdown(doc))
+    expect(reparsed.child(0).type.name).toBe('table')
+    expect(reparsed.child(0).childCount).toBe(2)
+    expect(reparsed.child(1).type.name).toBe('paragraph')
+    expect(reparsed.child(1).textContent).toBe('表格后的正文')
+  })
+
+  it('round-trips a hard break inside a table cell as <br>', () => {
+    const { nodes } = markdownSchema
+    const headerCell = (text: string) => nodes.table_header.create(null, markdownSchema.text(text))
+    const cell = (text: string) => nodes.table_cell.create(null, markdownSchema.text(text))
+    const headerRow = nodes.table_row.create(null, [
+      headerCell('列1'),
+      headerCell('列2'),
+      headerCell('列3')
+    ])
+    const dataRow = nodes.table_row.create(null, [
+      nodes.table_cell.create(null, [
+        markdownSchema.text('内容'),
+        nodes.hard_break.create(),
+        markdownSchema.text('asas')
+      ]),
+      cell('内容'),
+      cell('内容')
+    ])
+    const table = nodes.table.create(null, [headerRow, dataRow])
+    // 与解析表格后的文档结构一致：末尾保留可编辑空段
+    const doc = markdownSchema.node('doc', null, [table, markdownSchema.node('paragraph')])
+
+    const md = serializeMarkdown(doc)
+    expect(md).toContain('| 内容<br>asas | 内容 | 内容 |')
+    const tableLines = md.split('\n').filter((line) => line.startsWith('|'))
+    expect(tableLines).toHaveLength(3)
+
+    const reparsed = parseMarkdown(md)
+    expect(reparsed.child(0).type.name).toBe('table')
+    expect(reparsed.child(0).childCount).toBe(2)
+    const dataCell = reparsed.child(0).child(1).child(0)
+    expect(dataCell.textContent).toBe('内容asas')
+    expect(dataCell.childCount).toBe(3)
+    expect(dataCell.child(1).type.name).toBe('hard_break')
+    expect(serializeMarkdown(reparsed)).toBe(md)
+  })
+
+  it('parses <br> variants in table cells as hard breaks', () => {
+    for (const br of ['<br>', '<br/>', '<br />', '<BR>']) {
+      const doc = parseMarkdown(`| a | b |\n| --- | --- |\n| x${br}y | z |`)
+      const dataCell = doc.child(0).child(1).child(0)
+      expect(dataCell.child(1).type.name).toBe('hard_break')
+      expect(serializeMarkdown(doc)).toContain('| x<br>y | z |')
+    }
+  })
 })
 
 describe('keymap shortcuts', () => {

@@ -260,6 +260,21 @@ function createMarkdownIt(): MarkdownIt {
     return false
   })
 
+  // 表格单元格内的换行：GFM 表格的一行不能含字面换行（会把表格拆成两行），
+  // 因此序列化器把单元格内的 hard_break 写成 `<br>`。html:false 下默认不解析
+  // 原始 HTML，这里单独把 `<br>`（含 `<br/>`、`<br />`）还原成 hard_break，
+  // 与预览（html:true）的换行效果保持一致；代码块/行内代码在更早的规则里已被消费。
+  md.inline.ruler.before('html_inline', 'html_break', (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x3c /* < */) return false
+    const match = /^<br\s*\/?>/i.exec(state.src.slice(state.pos))
+    if (!match) return false
+    if (silent) return true
+    const token = state.push('hardbreak', 'br', 0)
+    token.markup = match[0]
+    state.pos += match[0].length
+    return true
+  })
+
   // 行内数学公式规则 $...$
   md.inline.ruler.after('escape', 'math_inline', (state, silent) => {
     if (state.src.charCodeAt(state.pos) !== 0x24 /* $ */) return false
@@ -458,7 +473,15 @@ function createMarkdownParser(schema: Schema): MarkdownParser {
  * 自定义 Markdown 序列化器
  */
 function createMarkdownSerializer(_schema: Schema): MarkdownSerializer {
-  const nodes: Record<string, (state: MarkdownSerializerState, node: ProseMirrorNode) => void> = {
+  const nodes: Record<
+    string,
+    (
+      state: MarkdownSerializerState,
+      node: ProseMirrorNode,
+      parent: ProseMirrorNode,
+      index: number
+    ) => void
+  > = {
     text(state, node) {
       state.text(node.text || '', false)
     },
@@ -536,6 +559,11 @@ function createMarkdownSerializer(_schema: Schema): MarkdownSerializer {
         }
       })
       state.ensureNewLine()
+      // 表格必须作为独立块“关闭”，下一个块写入时才会补出空行。
+      // 少了这一步，连续两个表格之间、表格与紧随其后的段落之间都只有单换行，
+      // 而 markdown-it 的 GFM 表格只认空行（或块级终止符）为边界：
+      // 没有空行时，下一张表的表头/分隔行、或下一段正文，会被吃成当前表格的正文行。
+      state.closeBlock(node)
     },
 
     table_row(state, node) {
@@ -562,7 +590,13 @@ function createMarkdownSerializer(_schema: Schema): MarkdownSerializer {
       state.closeBlock(node)
     },
 
-    hard_break(state) {
+    hard_break(state, _node, parent) {
+      // GFM 表格行必须保持为源码中的一行，单元格里的字面换行会被解析成新的一行。
+      // 表格内改用 HTML `<br>` 表示软换行，预览和 IR 回读都能还原为 hard_break。
+      if (parent.type.name === 'table_cell' || parent.type.name === 'table_header') {
+        state.write('<br>')
+        return
+      }
       // 解析器 breaks:true，普通换行即硬换行，写回 '\n' 可保证往返完全一致
       state.write('\n')
     },
