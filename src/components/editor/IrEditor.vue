@@ -2356,6 +2356,19 @@ defineExpose({
   line-height: var(--editor-line-height, 1.8);
   color: var(--color-text);
 }
+/*
+ * 选中不可放入光标的节点（分割线、图片等的 NodeSelection）时，ProseMirror 会给根节点加
+ * `ProseMirror-hideselection`，表示正文里不应再画浏览器原生光标。内核没有引入
+ * prosemirror.css，而上面的 `caret-color` 又会把光标重新染回主色，表现为「分割线已选中，
+ * 相邻段落里却还留着一条闪烁的光标」。这里补上骨架样式的等价规则，且选择器优先级必须高于
+ * 上面的 `caret-color` 与 `.ProseMirror ::selection`。
+ */
+.ir-editor-wrapper :deep(.ProseMirror.ProseMirror-hideselection) {
+  caret-color: transparent;
+}
+.ir-editor-wrapper :deep(.ProseMirror.ProseMirror-hideselection *::selection) {
+  background: transparent;
+}
 .ir-editor-wrapper :deep(.ProseMirror p) { margin: 0.5em 0; }
 .ir-editor-wrapper :deep(.ProseMirror h1) {
   font-size: 2em; border-bottom: 2px solid var(--color-border);
